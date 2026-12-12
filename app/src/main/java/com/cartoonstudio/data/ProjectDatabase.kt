@@ -17,6 +17,7 @@ internal class ProjectDatabase(context: Context) :
         createAnimationTables(db)
         addFrameReferenceColumn(db)
         createProjectImagesTable(db)
+        createAnimatedObjectTables(db)
     }
 
     private fun createProjects(db: SQLiteDatabase) {
@@ -107,6 +108,39 @@ internal class ProjectDatabase(context: Context) :
         db.execSQL("CREATE INDEX index_project_images_frame ON project_images(project_id, frame_id, created_at)")
     }
 
+
+    private fun createAnimatedObjectTables(db: SQLiteDatabase) {
+        db.execSQL(
+            """CREATE TABLE animated_objects (
+                id TEXT NOT NULL PRIMARY KEY,
+                project_id TEXT NOT NULL,
+                layer_id TEXT NOT NULL,
+                file_path TEXT NOT NULL,
+                created_at INTEGER NOT NULL,
+                FOREIGN KEY(project_id) REFERENCES projects(id) ON DELETE CASCADE,
+                FOREIGN KEY(layer_id) REFERENCES project_layers(id) ON DELETE CASCADE
+            )""".trimIndent()
+        )
+        db.execSQL("CREATE INDEX index_animated_objects_project ON animated_objects(project_id)")
+        db.execSQL(
+            """CREATE TABLE image_keyframes (
+                id TEXT NOT NULL PRIMARY KEY,
+                animated_object_id TEXT NOT NULL,
+                frame_id TEXT NOT NULL,
+                x REAL NOT NULL,
+                y REAL NOT NULL,
+                width REAL NOT NULL,
+                height REAL NOT NULL,
+                rotation REAL NOT NULL DEFAULT 0,
+                created_at INTEGER NOT NULL,
+                UNIQUE(animated_object_id, frame_id),
+                FOREIGN KEY(animated_object_id) REFERENCES animated_objects(id) ON DELETE CASCADE,
+                FOREIGN KEY(frame_id) REFERENCES animation_frames(id) ON DELETE CASCADE
+            )""".trimIndent()
+        )
+        db.execSQL("CREATE INDEX index_image_keyframes_object ON image_keyframes(animated_object_id)")
+    }
+
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
         if (oldVersion < 2) {
             createEditorTables(db)
@@ -141,10 +175,11 @@ internal class ProjectDatabase(context: Context) :
         }
         if (oldVersion < 5) createProjectImagesTable(db)
         if (oldVersion == 5) db.execSQL("ALTER TABLE project_images ADD COLUMN rotation REAL NOT NULL DEFAULT 0")
+        if (oldVersion < 7) createAnimatedObjectTables(db)
     }
 
     companion object {
         private const val DATABASE_NAME = "cartoon_studio_projects.db"
-        private const val DATABASE_VERSION = 6
+        private const val DATABASE_VERSION = 7
     }
 }

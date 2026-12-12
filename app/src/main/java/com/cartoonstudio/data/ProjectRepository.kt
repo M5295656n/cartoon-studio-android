@@ -168,6 +168,9 @@ class ProjectRepository(context: Context) {
         check(database.writableDatabase.delete("animation_frames", "id = ? AND project_id = ?", arrayOf(frameId, projectId)) == 1) {
             "Кадр не найден"
         }
+        database.writableDatabase.execSQL(
+            "DELETE FROM animated_objects WHERE id NOT IN (SELECT DISTINCT animated_object_id FROM image_keyframes)"
+        )
         getFrames(projectId).forEachIndexed { index, frame ->
             database.writableDatabase.update(
                 "animation_frames", ContentValues().apply { put("position", index) },
@@ -241,9 +244,77 @@ class ProjectRepository(context: Context) {
         return image
     }
 
+
+    fun createAnimatedObject(projectId: String, imageId: String, frameId: String): ProjectImage {
+        val source = getImages(projectId, frameId).firstOrNull {
+            it.id == imageId && it.animationObjectId == null
+        } ?: error("Изображение не найдено или уже анимируется")
+        check(getFrames(projectId).any { it.id == frameId }) { "Кадр не найден" }
+        val objectId = UUID.randomUUID().toString()
+        val db = database.writableDatabase
+        db.beginTransaction()
+        try {
+            db.insertOrThrow("animated_objects", null, ContentValues().apply {
+                put("id", objectId)
+                put("project_id", projectId)
+                put("layer_id", source.layerId)
+                put("file_path", source.filePath)
+                put("created_at", System.currentTimeMillis())
+            })
+            db.insertOrThrow("image_keyframes", null, keyframeValues(objectId, frameId, source))
+            check(db.delete("project_images", "id = ? AND project_id = ?", arrayOf(imageId, projectId)) == 1) {
+                "Не удалось преобразовать изображение в анимируемый объект"
+            }
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
+        }
+        touchProject(projectId)
+        return source.copy(id = objectId, animationObjectId = objectId)
+    }
+
+    fun setImageKeyframe(projectId: String, image: ProjectImage) {
+        val objectId = image.animationObjectId ?: error("Сначала включи анимацию объекта")
+        require(image.projectId == projectId) { "Объект относится к другому проекту" }
+        check(database.readableDatabase.query(
+            "animated_objects", arrayOf("id"), "id = ? AND project_id = ?",
+            arrayOf(objectId, projectId), null, null, null
+        ).use { it.moveToFirst() }) { "Анимируемый объект не найден" }
+        check(database.readableDatabase.query(
+            "animation_frames", arrayOf("id"), "id = ? AND project_id = ?",
+            arrayOf(image.frameId, projectId), null, null, null
+        ).use { it.moveToFirst() }) { "Кадр не найден" }
+        require(
+            image.x.isFinite() && image.y.isFinite() &&
+                image.width.isFinite() && image.height.isFinite() && image.rotation.isFinite() &&
+                image.width in 0.02f..1f && image.height in 0.02f..1f &&
+                image.x >= 0f && image.y >= 0f &&
+                image.x + image.width <= 1.0001f && image.y + image.height <= 1.0001f
+        ) { "Неверное положение или размер изображения" }
+        database.writableDatabase.insertWithOnConflict(
+            "image_keyframes", null, keyframeValues(objectId, image.frameId, image),
+            android.database.sqlite.SQLiteDatabase.CONFLICT_REPLACE
+        )
+        touchProject(projectId)
+    }
+
+    private fun keyframeValues(objectId: String, frameId: String, image: ProjectImage) =
+        ContentValues().apply {
+            put("id", UUID.randomUUID().toString())
+            put("animated_object_id", objectId)
+            put("frame_id", frameId)
+            put("x", image.x)
+            put("y", image.y)
+            put("width", image.width)
+            put("height", image.height)
+            put("rotation", image.rotation)
+            put("created_at", System.currentTimeMillis())
+        }
+
     fun getImages(projectId: String, frameId: String): List<ProjectImage> {
         val result = mutableListOf<ProjectImage>()
-        val cursor = database.readableDatabase.query(
+        val db = database.readableDatabase
+        val cursor = db.query(
             "project_images", null, "project_id = ? AND frame_id = ?",
             arrayOf(projectId, frameId), null, null, "created_at ASC"
         )
@@ -261,11 +332,65 @@ class ProjectRepository(context: Context) {
                 c.getFloat(c.getColumnIndexOrThrow("rotation"))
             )
         }
+
+        val framePosition = db.query(
+            "animation_frames", arrayOf("position"), "id = ? AND project_id = ?",
+            arrayOf(frameId, projectId), null, null, null
+        ).use { c ->
+            check(c.moveToFirst()) { "Кадр не найден" }
+            c.getInt(0)
+        }
+        val objects = db.query(
+            "animated_objects", null, "project_id = ?", arrayOf(projectId),
+            null, null, "created_at ASC"
+        )
+        objects.use { objectCursor ->
+            while (objectCursor.moveToNext()) {
+                val objectId = objectCursor.getString(objectCursor.getColumnIndexOrThrow("id"))
+                val keyframes = mutableListOf<ImageTransformKeyframe>()
+                val keys = db.rawQuery(
+                    """SELECT k.x, k.y, k.width, k.height, k.rotation, f.position
+                       FROM image_keyframes k
+                       INNER JOIN animation_frames f ON f.id = k.frame_id
+                       WHERE k.animated_object_id = ?
+                       ORDER BY f.position ASC""".trimIndent(),
+                    arrayOf(objectId)
+                )
+                keys.use { keyCursor ->
+                    while (keyCursor.moveToNext()) keyframes += ImageTransformKeyframe(
+                        framePosition = keyCursor.getInt(5),
+                        x = keyCursor.getFloat(0),
+                        y = keyCursor.getFloat(1),
+                        width = keyCursor.getFloat(2),
+                        height = keyCursor.getFloat(3),
+                        rotation = keyCursor.getFloat(4)
+                    )
+                }
+                val transform = ProjectImageAnimation.evaluate(keyframes, framePosition) ?: continue
+                result += ProjectImage(
+                    id = objectId,
+                    projectId = projectId,
+                    layerId = objectCursor.getString(objectCursor.getColumnIndexOrThrow("layer_id")),
+                    frameId = frameId,
+                    filePath = objectCursor.getString(objectCursor.getColumnIndexOrThrow("file_path")),
+                    x = transform.x,
+                    y = transform.y,
+                    width = transform.width,
+                    height = transform.height,
+                    rotation = transform.rotation,
+                    animationObjectId = objectId
+                )
+            }
+        }
         return result
     }
 
     fun updateImageTransform(projectId: String, image: ProjectImage) {
         require(image.projectId == projectId) { "Изображение относится к другому проекту" }
+        if (image.animationObjectId != null) {
+            setImageKeyframe(projectId, image)
+            return
+        }
         require(
             image.x.isFinite() && image.y.isFinite() &&
                 image.width.isFinite() && image.height.isFinite() &&
@@ -286,9 +411,11 @@ class ProjectRepository(context: Context) {
     }
 
     fun deleteImage(projectId: String, imageId: String) {
-        check(database.writableDatabase.delete(
-            "project_images", "id = ? AND project_id = ?", arrayOf(imageId, projectId)
-        ) == 1) { "Изображение не найдено" }
+        val db = database.writableDatabase
+        val animatedDeleted = db.delete("animated_objects", "id = ? AND project_id = ?", arrayOf(imageId, projectId))
+        val deleted = if (animatedDeleted == 1) 1 else
+            db.delete("project_images", "id = ? AND project_id = ?", arrayOf(imageId, projectId))
+        check(deleted == 1) { "Изображение не найдено" }
         touchProject(projectId)
     }
 
