@@ -169,6 +169,44 @@ class ProjectRepository(context: Context) {
         touchProject(projectId)
     }
 
+    fun updateFrameRate(projectId: String, frameRate: Int) {
+        require(frameRate in 12..60) { "Частота кадров должна быть от 12 до 60" }
+        val values = ContentValues().apply {
+            put("frame_rate", frameRate)
+            put("updated_at", System.currentTimeMillis())
+        }
+        check(database.writableDatabase.update("projects", values, "id = ?", arrayOf(projectId)) == 1) {
+            "Проект не найден"
+        }
+    }
+
+    fun moveFrame(projectId: String, frameId: String, direction: Int) {
+        require(direction == -1 || direction == 1)
+        val frames = getFrames(projectId).toMutableList()
+        val from = frames.indexOfFirst { it.id == frameId }
+        if (from < 0) error("Кадр не найден")
+        val to = from + direction
+        if (to !in frames.indices) return
+        val moved = frames.removeAt(from)
+        frames.add(to, moved)
+        val db = database.writableDatabase
+        db.beginTransaction()
+        try {
+            // Temporary negative positions avoid collisions while rewriting the order.
+            db.execSQL("UPDATE animation_frames SET position = -position - 1 WHERE project_id = ?", arrayOf(projectId))
+            frames.forEachIndexed { index, frame ->
+                db.update(
+                    "animation_frames",
+                    ContentValues().apply { put("position", index) },
+                    "id = ? AND project_id = ?",
+                    arrayOf(frame.id, projectId)
+                )
+            }
+            db.setTransactionSuccessful()
+        } finally { db.endTransaction() }
+        touchProject(projectId)
+    }
+
     fun getStrokes(projectId: String, frameId: String): List<CanvasStroke> {
         val result = mutableListOf<CanvasStroke>()
         val cursor = database.readableDatabase.query(
