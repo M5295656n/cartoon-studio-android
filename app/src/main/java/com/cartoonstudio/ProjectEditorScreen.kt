@@ -104,7 +104,9 @@ fun ProjectEditorScreen(project: StudioProject, repository: ProjectRepository, o
     var decodedImages by remember { mutableStateOf<Map<String, ImageBitmap>>(emptyMap()) }
     val context = LocalContext.current
     var frameIndex by remember { mutableIntStateOf(0) }
+    var playbackPosition by remember { mutableFloatStateOf(0f) }
     var frameRate by remember { mutableIntStateOf(project.frameRate) }
+    var playbackSpeed by remember { mutableFloatStateOf(1f) }
     var isPlaying by remember { mutableStateOf(false) }
     var onionSkin by remember { mutableStateOf(false) }
     var objectMode by remember { mutableStateOf(false) }
@@ -209,22 +211,23 @@ fun ProjectEditorScreen(project: StudioProject, repository: ProjectRepository, o
         try { strokes = withContext(Dispatchers.IO) { repository.getStrokes(project.id, frameId) } }
         catch (e: Exception) { error = e.message ?: "Не удалось загрузить кадр" }
     }
-    LaunchedEffect(isPlaying, frames.size, frameRate) {
+    LaunchedEffect(frameIndex, isPlaying) {
+        if (!isPlaying) playbackPosition = frameIndex.toFloat()
+    }
+    LaunchedEffect(isPlaying, frames.size, frameRate, playbackSpeed) {
         if (isPlaying && frames.size > 1) {
-            // Advance on Android's display frame clock instead of a free-running
-            // delay timer. This avoids timer drift and reduces uneven frame pacing.
-            val frameIntervalNanos = 1_000_000_000L / frameRate.coerceIn(12, 60)
+            // Advance a fractional timeline position on every display refresh.
+            // This keeps image motion smooth while playback speed remains independent of project FPS.
             var previousFrameTime = 0L
-            var accumulatedNanos = 0L
             while (true) {
                 val frameTime = withFrameNanos { it }
                 if (previousFrameTime != 0L) {
-                    accumulatedNanos += (frameTime - previousFrameTime).coerceAtLeast(0L)
-                    if (accumulatedNanos >= frameIntervalNanos) {
-                        val steps = ((accumulatedNanos / frameIntervalNanos) % frames.size).toInt()
-                        if (steps > 0) frameIndex = (frameIndex + steps) % frames.size
-                        accumulatedNanos %= frameIntervalNanos
-                    }
+                    val deltaNanos = (frameTime - previousFrameTime).coerceIn(0L, 100_000_000L)
+                    val advance = deltaNanos / 1_000_000_000f * frameRate.coerceIn(12, 60) * playbackSpeed
+                    val nextPosition = (playbackPosition + advance) % frames.size.toFloat()
+                    playbackPosition = nextPosition
+                    val nextFrameIndex = nextPosition.toInt().coerceIn(0, frames.lastIndex)
+                    if (nextFrameIndex != frameIndex) frameIndex = nextFrameIndex
                 }
                 previousFrameTime = frameTime
             }
@@ -263,6 +266,26 @@ fun ProjectEditorScreen(project: StudioProject, repository: ProjectRepository, o
     // Playback renders from the in-memory cache; manual frame selection uses
     // the freshly loaded current-frame list.
     val visibleFrameStrokes = if (isPlaying) currentFrame?.let { framePreviews[it.id] }.orEmpty() else strokes
+    val imageFrameIndex = if (isPlaying) playbackPosition.toInt().coerceIn(0, frames.lastIndex.coerceAtLeast(0)) else frameIndex
+    val imageProgress = if (isPlaying) (playbackPosition - imageFrameIndex).coerceIn(0f, 1f) else 0f
+    val imageFrame = frames.getOrNull(imageFrameIndex)
+    val nextImageFrame = frames.getOrNull((imageFrameIndex + 1).coerceAtMost(frames.lastIndex))
+    val baseImages = imageFrame?.let { imagePreviews[it.id] }.orEmpty()
+    val nextAnimatedImages = nextImageFrame?.let { imagePreviews[it.id] }.orEmpty()
+        .filter { it.animationObjectId != null }.associateBy { it.id }
+    val visibleFrameImages = baseImages.map { image ->
+        val next = if (isPlaying && image.animationObjectId != null) nextAnimatedImages[image.id] else null
+        if (next == null) image else {
+            val rotationDelta = ((next.rotation - image.rotation + 540f) % 360f) - 180f
+            image.copy(
+                x = image.x + (next.x - image.x) * imageProgress,
+                y = image.y + (next.y - image.y) * imageProgress,
+                width = image.width + (next.width - image.width) * imageProgress,
+                height = image.height + (next.height - image.height) * imageProgress,
+                rotation = image.rotation + rotationDelta * imageProgress
+            )
+        }
+    }
 
     Scaffold(
         containerColor = EditorBackground,
@@ -419,7 +442,7 @@ fun ProjectEditorScreen(project: StudioProject, repository: ProjectRepository, o
                         drawStrokeSet(previousStrokes, visibleLayerIds, Color(0xFFE53935), 0.22f)
                         drawStrokeSet(nextStrokes, visibleLayerIds, Color(0xFF1565C0), 0.16f)
                     }
-                    imagePreviews[currentFrame?.id].orEmpty().filter { it.layerId in visibleLayerIds }.forEach { image ->
+                    visibleFrameImages.filter { it.layerId in visibleLayerIds }.forEach { image ->
                         val bitmap = decodedImages[image.id] ?: return@forEach
                         val left = image.x * size.width
                         val top = image.y * size.height
@@ -627,9 +650,9 @@ fun ProjectEditorScreen(project: StudioProject, repository: ProjectRepository, o
                 }
             }
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("СКОРОСТЬ", color = Color.LightGray, fontSize = 10.sp)
+                Text("ЧАСТОТА", color = Color.LightGray, fontSize = 10.sp)
                 Spacer(Modifier.width(8.dp))
-                Text("$frameRate кадр/с", color = Color(0xFFB7AFFF), fontSize = 11.sp)
+                Text("$frameRate FPS", color = Color(0xFFB7AFFF), fontSize = 11.sp)
                 Slider(
                     value = frameRate.toFloat(),
                     onValueChange = { frameRate = it.toInt().coerceIn(12, 60) },
@@ -641,6 +664,20 @@ fun ProjectEditorScreen(project: StudioProject, repository: ProjectRepository, o
                     },
                     valueRange = 12f..60f,
                     steps = 47,
+                    enabled = !isPlaying,
+                    modifier = Modifier.weight(1f)
+                )
+            }
+            Spacer(Modifier.height(4.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("ТЕМП", color = Color.LightGray, fontSize = 10.sp)
+                Spacer(Modifier.width(8.dp))
+                Text("${String.format(java.util.Locale.US, "%.2f", playbackSpeed)}×", color = Color(0xFFB7AFFF), fontSize = 11.sp)
+                Slider(
+                    value = playbackSpeed,
+                    onValueChange = { playbackSpeed = it.coerceIn(0.25f, 2f) },
+                    valueRange = 0.25f..2f,
+                    steps = 6,
                     enabled = !isPlaying,
                     modifier = Modifier.weight(1f)
                 )
