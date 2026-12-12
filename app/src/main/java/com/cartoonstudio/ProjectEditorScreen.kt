@@ -37,7 +37,7 @@ import kotlinx.coroutines.withContext
 
 private val EditorBackground = Color(0xFF10131B)
 private val EditorPanel = Color(0xFF1B2130)
-private val BrushColors = listOf(Color(0xFF171717), Color(0xFFE53935), Color(0xFF1565C0), Color(0xFF2E7D32), Color(0xFFFFB300), Color(0xFF8E24AA)
+private val BrushColors = listOf(Color(0xFF171717), Color(0xFFE53935), Color(0xFF1565C0), Color(0xFF2E7D32), Color(0xFFFFB300), Color(0xFF8E24AA))
 
 private fun DrawScope.drawStrokeSet(
     strokes: List<CanvasStroke>,
