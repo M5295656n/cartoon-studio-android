@@ -4,9 +4,11 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
@@ -23,12 +25,14 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.cartoonstudio.data.AnimationFrame
 import com.cartoonstudio.data.CanvasStroke
 import com.cartoonstudio.data.NormalizedPoint
 import com.cartoonstudio.data.ProjectLayer
 import com.cartoonstudio.data.ProjectRepository
 import com.cartoonstudio.data.StudioProject
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -41,6 +45,10 @@ private val BrushColors = listOf(Color(0xFF171717), Color(0xFFE53935), Color(0xF
 fun ProjectEditorScreen(project: StudioProject, repository: ProjectRepository, onBack: () -> Unit) {
     val scope = rememberCoroutineScope()
     var layers by remember { mutableStateOf<List<ProjectLayer>>(emptyList()) }
+    var frames by remember { mutableStateOf<List<AnimationFrame>>(emptyList()) }
+    var frameIndex by remember { mutableIntStateOf(0) }
+    var isPlaying by remember { mutableStateOf(false) }
+    val currentFrame = frames.getOrNull(frameIndex)
     var strokes by remember { mutableStateOf<List<CanvasStroke>>(emptyList()) }
     var selectedLayerId by remember { mutableStateOf<String?>(null) }
     var brushColor by remember { mutableStateOf(BrushColors.first()) }
@@ -51,14 +59,27 @@ fun ProjectEditorScreen(project: StudioProject, repository: ProjectRepository, o
     var renameValue by remember { mutableStateOf("") }
 
     suspend fun reload() {
-        val result = withContext(Dispatchers.IO) { repository.getLayers(project.id) to repository.getStrokes(project.id) }
-        layers = result.first
-        strokes = result.second
+        layers = withContext(Dispatchers.IO) { repository.getLayers(project.id) }
+        frames = withContext(Dispatchers.IO) { repository.getFrames(project.id) }
+        if (frameIndex >= frames.size) frameIndex = (frames.size - 1).coerceAtLeast(0)
         if (selectedLayerId !in layers.map { it.id }) selectedLayerId = layers.lastOrNull()?.id
     }
 
     LaunchedEffect(project.id) {
         try { reload() } catch (e: Exception) { error = e.message ?: "Не удалось загрузить холст" }
+    }
+    LaunchedEffect(currentFrame?.id) {
+        val frameId = currentFrame?.id ?: return@LaunchedEffect
+        try { strokes = withContext(Dispatchers.IO) { repository.getStrokes(project.id, frameId) } }
+        catch (e: Exception) { error = e.message ?: "Не удалось загрузить кадр" }
+    }
+    LaunchedEffect(isPlaying, frames.size) {
+        if (isPlaying && frames.size > 1) {
+            while (true) {
+                delay((1000L / project.frameRate).coerceAtLeast(1L))
+                frameIndex = (frameIndex + 1) % frames.size
+            }
+        }
     }
 
     Scaffold(
