@@ -7,6 +7,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -19,12 +20,15 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.rotate
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.unit.IntSize
@@ -36,6 +40,7 @@ import com.cartoonstudio.data.AnimationFrame
 import com.cartoonstudio.data.CanvasStroke
 import com.cartoonstudio.data.NormalizedPoint
 import com.cartoonstudio.data.ProjectImage
+import com.cartoonstudio.data.ProjectImageTransform
 import com.cartoonstudio.data.ProjectLayer
 import com.cartoonstudio.data.ProjectRepository
 import com.cartoonstudio.data.StudioProject
@@ -100,6 +105,8 @@ fun ProjectEditorScreen(project: StudioProject, repository: ProjectRepository, o
     var frameRate by remember { mutableIntStateOf(project.frameRate) }
     var isPlaying by remember { mutableStateOf(false) }
     var onionSkin by remember { mutableStateOf(false) }
+    var objectMode by remember { mutableStateOf(false) }
+    var selectedImageId by remember { mutableStateOf<String?>(null) }
     val currentFrame = frames.getOrNull(frameIndex)
     var strokes by remember { mutableStateOf<List<CanvasStroke>>(emptyList()) }
     var redoStrokes by remember { mutableStateOf<List<CanvasStroke>>(emptyList()) }
@@ -190,7 +197,7 @@ fun ProjectEditorScreen(project: StudioProject, repository: ProjectRepository, o
     LaunchedEffect(project.id) {
         try { reload() } catch (e: Exception) { error = e.message ?: "Не удалось загрузить холст" }
     }
-    LaunchedEffect(currentFrame?.id) { redoStrokes = emptyList() }
+    LaunchedEffect(currentFrame?.id) { redoStrokes = emptyList(); selectedImageId = null }
     LaunchedEffect(currentFrame?.id, isPlaying) {
         // During playback, use the already loaded frame cache. Reading SQLite for
         // every displayed frame can overwhelm the UI thread at 24–60 FPS.
@@ -209,6 +216,25 @@ fun ProjectEditorScreen(project: StudioProject, repository: ProjectRepository, o
     }
 
     val visibleLayerIds = layers.filter { it.visible }.map { it.id }.toSet()
+    val selectedImage = imagePreviews[currentFrame?.id].orEmpty().firstOrNull { it.id == selectedImageId }
+
+    fun changeSelectedImage(transform: (ProjectImage) -> ProjectImage) {
+        val frameId = currentFrame?.id ?: return
+        val current = imagePreviews[frameId].orEmpty().firstOrNull { it.id == selectedImageId } ?: return
+        val updated = transform(current)
+        imagePreviews = imagePreviews + (frameId to imagePreviews[frameId].orEmpty().map { if (it.id == updated.id) updated else it })
+        scope.launch {
+            try {
+                withContext(Dispatchers.IO) { repository.updateImageTransform(project.id, updated) }
+            } catch (e: Exception) {
+                error = e.message ?: "Не удалось сохранить положение объекта"
+                try {
+                    val refreshed = withContext(Dispatchers.IO) { repository.getImages(project.id, frameId) }
+                    imagePreviews = imagePreviews + (frameId to refreshed)
+                } catch (_: Exception) { }
+            }
+        }
+    }
     val previousStrokes = frames.getOrNull(frameIndex - 1)?.let { framePreviews[it.id] }.orEmpty()
     val nextStrokes = frames.getOrNull(frameIndex + 1)?.let { framePreviews[it.id] }.orEmpty()
     // Playback renders from the in-memory cache; manual frame selection uses
@@ -241,9 +267,16 @@ fun ProjectEditorScreen(project: StudioProject, repository: ProjectRepository, o
                     Icon(Icons.Default.AddPhotoAlternate, contentDescription = null)
                     Text("Импорт")
                 }
+                TextButton(
+                    onClick = { objectMode = !objectMode; drawingPoints = emptyList(); selectedImageId = null },
+                    enabled = !isPlaying
+                ) {
+                    Icon(if (objectMode) Icons.Default.Brush else Icons.Default.OpenWith, contentDescription = null)
+                    Text(if (objectMode) "Рисовать" else "Объекты")
+                }
                 Spacer(Modifier.weight(1f))
-                Text(if (onionSkin) "Луковая кожа включена" else "Рисование пальцем",
-                    color = if (onionSkin) Color(0xFFB7AFFF) else Color.LightGray, fontSize = 11.sp)
+                Text(if (objectMode) "Выбор и перемещение" else if (onionSkin) "Луковая кожа включена" else "Рисование пальцем",
+                    color = if (objectMode || onionSkin) Color(0xFFB7AFFF) else Color.LightGray, fontSize = 11.sp)
             }
             Spacer(Modifier.height(8.dp))
             BoxWithConstraints(
@@ -261,36 +294,96 @@ fun ProjectEditorScreen(project: StudioProject, repository: ProjectRepository, o
                         .background(Color.White, RoundedCornerShape(3.dp))
                         .border(1.dp, Color(0xFF596174), RoundedCornerShape(3.dp))
                         .onSizeChanged { canvasSize = it }
-                        .pointerInput(currentFrame?.id, selectedLayerId, brushColor, canvasSize, isPlaying) {
-                            if (!isPlaying) {
-                                detectDragGestures(
-                                    onDragStart = { start -> drawingPoints = listOf(start) },
-                                    onDrag = { change, _ -> drawingPoints = drawingPoints + change.position; change.consume() },
-                                    onDragEnd = {
-                                        val layerId = selectedLayerId
-                                        val frameId = currentFrame?.id
-                                        val size = canvasSize
-                                        if (layerId != null && frameId != null && size.width > 0 && size.height > 0 && drawingPoints.size > 1) {
-                                            val normalized = drawingPoints.map {
-                                                NormalizedPoint((it.x / size.width).coerceIn(0f, 1f), (it.y / size.height).coerceIn(0f, 1f))
-                                            }
-                                            val colorValue = brushColor.value.toLong()
-                                            scope.launch {
-                                                try {
-                                                    withContext(Dispatchers.IO) {
-                                                        repository.addStroke(project.id, layerId, frameId, normalized, colorValue, 0.006f)
-                                                    }
-                                                    val refreshed = withContext(Dispatchers.IO) { repository.getStrokes(project.id, frameId) }
-                                                    strokes = refreshed
-                                                    redoStrokes = emptyList()
-                                                    framePreviews = framePreviews + (frameId to refreshed)
-                                                } catch (e: Exception) { error = e.message ?: "Не удалось сохранить рисунок" }
-                                            }
+                        .pointerInput(currentFrame?.id, objectMode, canvasSize, visibleLayerIds) {
+                            if (objectMode && !isPlaying) {
+                                detectTapGestures { point ->
+                                    val frameId = currentFrame?.id
+                                    if (frameId != null && canvasSize.width > 0 && canvasSize.height > 0) {
+                                        val normalized = NormalizedPoint(point.x / canvasSize.width, point.y / canvasSize.height)
+                                        val hit = imagePreviews[frameId].orEmpty().asReversed().firstOrNull {
+                                            it.layerId in visibleLayerIds && ProjectImageTransform.contains(it, normalized)
                                         }
-                                        drawingPoints = emptyList()
-                                    },
-                                    onDragCancel = { drawingPoints = emptyList() }
-                                )
+                                        selectedImageId = hit?.id
+                                    }
+                                }
+                            }
+                        }
+                        .pointerInput(currentFrame?.id, selectedLayerId, brushColor, canvasSize, isPlaying, objectMode) {
+                            if (!isPlaying) {
+                                if (objectMode) {
+                                    var activeImageId: String? = null
+                                    var moved = false
+                                    detectDragGestures(
+                                        onDragStart = { start ->
+                                            val frameId = currentFrame?.id
+                                            if (frameId != null && canvasSize.width > 0 && canvasSize.height > 0) {
+                                                val point = NormalizedPoint(start.x / canvasSize.width, start.y / canvasSize.height)
+                                                val hit = imagePreviews[frameId].orEmpty().asReversed().firstOrNull {
+                                                    it.layerId in visibleLayerIds && ProjectImageTransform.contains(it, point)
+                                                }
+                                                activeImageId = hit?.id
+                                                selectedImageId = hit?.id
+                                                moved = false
+                                            }
+                                        },
+                                        onDrag = { change, dragAmount ->
+                                            val frameId = currentFrame?.id
+                                            val id = activeImageId
+                                            if (frameId != null && id != null && canvasSize.width > 0 && canvasSize.height > 0) {
+                                                val deltaX = dragAmount.x / canvasSize.width
+                                                val deltaY = dragAmount.y / canvasSize.height
+                                                val updated = imagePreviews[frameId].orEmpty().map { image ->
+                                                    if (image.id == id) ProjectImageTransform.move(image, deltaX, deltaY) else image
+                                                }
+                                                imagePreviews = imagePreviews + (frameId to updated)
+                                                moved = true
+                                                change.consume()
+                                            }
+                                        },
+                                        onDragEnd = {
+                                            val frameId = currentFrame?.id
+                                            val id = activeImageId
+                                            val image = if (frameId != null && id != null) imagePreviews[frameId].orEmpty().firstOrNull { it.id == id } else null
+                                            if (moved && image != null) {
+                                                scope.launch {
+                                                    try { withContext(Dispatchers.IO) { repository.updateImageTransform(project.id, image) } }
+                                                    catch (e: Exception) { error = e.message ?: "Не удалось сохранить перемещение" }
+                                                }
+                                            }
+                                            activeImageId = null
+                                        },
+                                        onDragCancel = { activeImageId = null }
+                                    )
+                                } else {
+                                    detectDragGestures(
+                                        onDragStart = { start -> drawingPoints = listOf(start) },
+                                        onDrag = { change, _ -> drawingPoints = drawingPoints + change.position; change.consume() },
+                                        onDragEnd = {
+                                            val layerId = selectedLayerId
+                                            val frameId = currentFrame?.id
+                                            val size = canvasSize
+                                            if (layerId != null && frameId != null && size.width > 0 && size.height > 0 && drawingPoints.size > 1) {
+                                                val normalized = drawingPoints.map {
+                                                    NormalizedPoint((it.x / size.width).coerceIn(0f, 1f), (it.y / size.height).coerceIn(0f, 1f))
+                                                }
+                                                val colorValue = brushColor.value.toLong()
+                                                scope.launch {
+                                                    try {
+                                                        withContext(Dispatchers.IO) {
+                                                            repository.addStroke(project.id, layerId, frameId, normalized, colorValue, 0.006f)
+                                                        }
+                                                        val refreshed = withContext(Dispatchers.IO) { repository.getStrokes(project.id, frameId) }
+                                                        strokes = refreshed
+                                                        redoStrokes = emptyList()
+                                                        framePreviews = framePreviews + (frameId to refreshed)
+                                                    } catch (e: Exception) { error = e.message ?: "Не удалось сохранить рисунок" }
+                                                }
+                                            }
+                                            drawingPoints = emptyList()
+                                        },
+                                        onDragCancel = { drawingPoints = emptyList() }
+                                    )
+                                }
                             }
                         }
                 ) {
@@ -300,14 +393,26 @@ fun ProjectEditorScreen(project: StudioProject, repository: ProjectRepository, o
                     }
                     imagePreviews[currentFrame?.id].orEmpty().filter { it.layerId in visibleLayerIds }.forEach { image ->
                         val bitmap = decodedImages[image.id] ?: return@forEach
-                        drawImage(
-                            image = bitmap,
-                            dstOffset = IntOffset((image.x * size.width).toInt(), (image.y * size.height).toInt()),
-                            dstSize = IntSize(
-                                (image.width * size.width).toInt().coerceAtLeast(1),
-                                (image.height * size.height).toInt().coerceAtLeast(1)
+                        val left = image.x * size.width
+                        val top = image.y * size.height
+                        val width = image.width * size.width
+                        val height = image.height * size.height
+                        val center = Offset(left + width / 2f, top + height / 2f)
+                        rotate(degrees = image.rotation, pivot = center) {
+                            drawImage(
+                                image = bitmap,
+                                dstOffset = IntOffset(left.toInt(), top.toInt()),
+                                dstSize = IntSize(width.toInt().coerceAtLeast(1), height.toInt().coerceAtLeast(1))
                             )
-                        )
+                            if (image.id == selectedImageId && objectMode) {
+                                drawRect(
+                                    color = Color(0xFF6D5AE6),
+                                    topLeft = Offset(left, top),
+                                    size = Size(width, height),
+                                    style = Stroke(width = 3.dp.toPx())
+                                )
+                            }
+                        }
                     }
                     drawStrokeSet(visibleFrameStrokes, visibleLayerIds)
                     if (drawingPoints.size > 1) {
@@ -317,6 +422,35 @@ fun ProjectEditorScreen(project: StudioProject, repository: ProjectRepository, o
                         }
                         drawPath(path, brushColor, style = androidx.compose.ui.graphics.drawscope.Stroke(width = 4.dp.toPx(), cap = StrokeCap.Round))
                     }
+                }
+            }
+            if (objectMode && selectedImage != null) {
+                Row(
+                    Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Text("ОБЪЕКТ", color = Color.LightGray, fontSize = 10.sp)
+                    Spacer(Modifier.weight(1f))
+                    TextButton(onClick = { changeSelectedImage { ProjectImageTransform.scale(it, 0.9f) } }) { Text("− Размер") }
+                    TextButton(onClick = { changeSelectedImage { ProjectImageTransform.scale(it, 1.1f) } }) { Text("+ Размер") }
+                    IconButton(onClick = { changeSelectedImage { ProjectImageTransform.rotate(it, -15f) } }) {
+                        Icon(Icons.Default.RotateLeft, "Повернуть влево", tint = Color.LightGray)
+                    }
+                    IconButton(onClick = { changeSelectedImage { ProjectImageTransform.rotate(it, 15f) } }) {
+                        Icon(Icons.Default.RotateRight, "Повернуть вправо", tint = Color.LightGray)
+                    }
+                    IconButton(onClick = {
+                        val frameId = currentFrame?.id
+                        val image = selectedImage
+                        if (frameId != null) scope.launch {
+                            try {
+                                withContext(Dispatchers.IO) { repository.deleteImage(project.id, image.id) }
+                                imagePreviews = imagePreviews + (frameId to imagePreviews[frameId].orEmpty().filterNot { it.id == image.id })
+                                selectedImageId = null
+                            } catch (e: Exception) { error = e.message ?: "Не удалось удалить объект" }
+                        }
+                    }) { Icon(Icons.Default.Delete, "Удалить объект", tint = Color(0xFFFF8A80)) }
                 }
             }
             Spacer(Modifier.height(6.dp))
