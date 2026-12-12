@@ -147,6 +147,14 @@ class ProjectRepository(context: Context) {
                         FROM canvas_strokes WHERE frame_id = ?""".trimIndent(),
                     arrayOf(System.currentTimeMillis(), frame.id, copyFromFrameId)
                 )
+                db.execSQL(
+                    """INSERT INTO project_images
+                        (id, project_id, layer_id, frame_id, file_path, x, y, width, height, created_at)
+                        SELECT lower(hex(randomblob(16))), project_id, layer_id, ?, file_path,
+                               x, y, width, height, ?
+                        FROM project_images WHERE frame_id = ?""".trimIndent(),
+                    arrayOf(frame.id, System.currentTimeMillis(), copyFromFrameId)
+                )
             }
             db.setTransactionSuccessful()
         } finally { db.endTransaction() }
@@ -204,6 +212,61 @@ class ProjectRepository(context: Context) {
             }
             db.setTransactionSuccessful()
         } finally { db.endTransaction() }
+        touchProject(projectId)
+    }
+
+    fun addImage(
+        projectId: String,
+        layerId: String,
+        frameId: String,
+        filePath: String,
+        x: Float = 0.25f,
+        y: Float = 0.25f,
+        width: Float = 0.5f,
+        height: Float = 0.5f
+    ): ProjectImage {
+        require(filePath.isNotBlank()) { "Файл изображения не указан" }
+        require(width > 0f && height > 0f && x >= 0f && y >= 0f && x + width <= 1f && y + height <= 1f) {
+            "Неверные размеры или положение изображения"
+        }
+        val image = ProjectImage(UUID.randomUUID().toString(), projectId, layerId, frameId, filePath, x, y, width, height)
+        val values = ContentValues().apply {
+            put("id", image.id); put("project_id", projectId); put("layer_id", layerId)
+            put("frame_id", frameId); put("file_path", filePath)
+            put("x", x); put("y", y); put("width", width); put("height", height)
+            put("created_at", System.currentTimeMillis())
+        }
+        database.writableDatabase.insertOrThrow("project_images", null, values)
+        touchProject(projectId)
+        return image
+    }
+
+    fun getImages(projectId: String, frameId: String): List<ProjectImage> {
+        val result = mutableListOf<ProjectImage>()
+        val cursor = database.readableDatabase.query(
+            "project_images", null, "project_id = ? AND frame_id = ?",
+            arrayOf(projectId, frameId), null, null, "created_at ASC"
+        )
+        cursor.use { c ->
+            while (c.moveToNext()) result += ProjectImage(
+                c.getString(c.getColumnIndexOrThrow("id")),
+                projectId,
+                c.getString(c.getColumnIndexOrThrow("layer_id")),
+                frameId,
+                c.getString(c.getColumnIndexOrThrow("file_path")),
+                c.getFloat(c.getColumnIndexOrThrow("x")),
+                c.getFloat(c.getColumnIndexOrThrow("y")),
+                c.getFloat(c.getColumnIndexOrThrow("width")),
+                c.getFloat(c.getColumnIndexOrThrow("height"))
+            )
+        }
+        return result
+    }
+
+    fun deleteImage(projectId: String, imageId: String) {
+        check(database.writableDatabase.delete(
+            "project_images", "id = ? AND project_id = ?", arrayOf(imageId, projectId)
+        ) == 1) { "Изображение не найдено" }
         touchProject(projectId)
     }
 
