@@ -140,7 +140,7 @@ internal class ProjectDatabase(context: Context) :
             )
         }
         if (oldVersion < 5) createProjectImagesTable(db)
-        if (oldVersion < 6) db.execSQL("ALTER TABLE project_images ADD COLUMN rotation REAL NOT NULL DEFAULT 0")
+        if (oldVersion == 5) db.execSQL("ALTER TABLE project_images ADD COLUMN rotation REAL NOT NULL DEFAULT 0")
     }
 
     companion object {
