@@ -235,7 +235,9 @@ fun ProjectEditorScreen(project: StudioProject, repository: ProjectRepository, o
     }
 
     val visibleLayerIds = layers.filter { it.visible }.map { it.id }.toSet()
-    val selectedImage = imagePreviews[currentFrame?.id].orEmpty().firstOrNull { it.id == selectedImageId && it.layerId in visibleLayerIds }
+    val unlockedLayerIds = layers.filter { it.visible && !it.locked }.map { it.id }.toSet()
+    val selectedLayer = layers.firstOrNull { it.id == selectedLayerId }
+    val selectedImage = imagePreviews[currentFrame?.id].orEmpty().firstOrNull { it.id == selectedImageId && it.layerId in visibleLayerIds && it.layerId in unlockedLayerIds }
 
     fun changeSelectedImage(transform: (ProjectImage) -> ProjectImage) {
         val frameId = currentFrame?.id ?: return
@@ -285,7 +287,7 @@ fun ProjectEditorScreen(project: StudioProject, repository: ProjectRepository, o
                 rotation = image.rotation + rotationDelta * imageProgress
             )
         }
-    }
+    }.sortedBy { image -> layers.firstOrNull { it.id == image.layerId }?.position ?: -1 }
 
     Scaffold(
         containerColor = EditorBackground,
@@ -308,7 +310,7 @@ fun ProjectEditorScreen(project: StudioProject, repository: ProjectRepository, o
                 Spacer(Modifier.width(6.dp))
                 TextButton(
                     onClick = { imagePicker.launch("image/*") },
-                    enabled = !isPlaying && selectedLayerId != null && currentFrame != null
+                    enabled = !isPlaying && selectedLayerId != null && selectedLayer?.locked == false && currentFrame != null
                 ) {
                     Icon(Icons.Default.AddPhotoAlternate, contentDescription = null)
                     Text("Импорт")
@@ -347,7 +349,7 @@ fun ProjectEditorScreen(project: StudioProject, repository: ProjectRepository, o
                                     if (frameId != null && canvasSize.width > 0 && canvasSize.height > 0) {
                                         val normalized = NormalizedPoint(point.x / canvasSize.width, point.y / canvasSize.height)
                                         val hit = imagePreviews[frameId].orEmpty().asReversed().firstOrNull {
-                                            it.layerId in visibleLayerIds && ProjectImageTransform.contains(it, normalized)
+                                            it.layerId in unlockedLayerIds && ProjectImageTransform.contains(it, normalized)
                                         }
                                         selectedImageId = hit?.id
                                     }
@@ -365,7 +367,7 @@ fun ProjectEditorScreen(project: StudioProject, repository: ProjectRepository, o
                                             if (frameId != null && canvasSize.width > 0 && canvasSize.height > 0) {
                                                 val point = NormalizedPoint(start.x / canvasSize.width, start.y / canvasSize.height)
                                                 val hit = imagePreviews[frameId].orEmpty().asReversed().firstOrNull {
-                                                    it.layerId in visibleLayerIds && ProjectImageTransform.contains(it, point)
+                                                    it.layerId in unlockedLayerIds && ProjectImageTransform.contains(it, point)
                                                 }
                                                 activeImageId = hit?.id
                                                 selectedImageId = hit?.id
@@ -413,7 +415,7 @@ fun ProjectEditorScreen(project: StudioProject, repository: ProjectRepository, o
                                             val layerId = selectedLayerId
                                             val frameId = currentFrame?.id
                                             val size = canvasSize
-                                            if (layerId != null && frameId != null && size.width > 0 && size.height > 0 && drawingPoints.size > 1) {
+                                            if (layerId != null && layers.firstOrNull { it.id == layerId }?.locked == false && frameId != null && size.width > 0 && size.height > 0 && drawingPoints.size > 1) {
                                                 val normalized = drawingPoints.map {
                                                     NormalizedPoint((it.x / size.width).coerceIn(0f, 1f), (it.y / size.height).coerceIn(0f, 1f))
                                                 }
@@ -776,6 +778,36 @@ fun ProjectEditorScreen(project: StudioProject, repository: ProjectRepository, o
                         }, modifier = Modifier.size(36.dp)) {
                             Icon(if (layer.visible) Icons.Default.Visibility else Icons.Default.VisibilityOff,
                                 "Показать или скрыть слой", tint = Color.LightGray)
+                        }
+                        IconButton(onClick = {
+                            scope.launch {
+                                try {
+                                    withContext(Dispatchers.IO) { repository.setLayerLocked(layer.id, !layer.locked) }
+                                    reload()
+                                } catch (e: Exception) { error = e.message }
+                            }
+                        }, modifier = Modifier.size(36.dp)) {
+                            Icon(if (layer.locked) Icons.Default.Lock else Icons.Default.LockOpen,
+                                if (layer.locked) "Разблокировать слой" else "Заблокировать слой",
+                                tint = if (layer.locked) Color(0xFFFFC857) else Color.LightGray)
+                        }
+                        IconButton(onClick = {
+                            scope.launch {
+                                try {
+                                    withContext(Dispatchers.IO) { repository.moveLayer(project.id, layer.id, 1); reload() }
+                                } catch (e: Exception) { error = e.message ?: "Не удалось поднять слой" }
+                            }
+                        }, enabled = layer.position < (layers.maxOfOrNull { it.position } ?: 0), modifier = Modifier.size(30.dp)) {
+                            Icon(Icons.Default.KeyboardArrowUp, "Поднять слой", tint = Color.LightGray)
+                        }
+                        IconButton(onClick = {
+                            scope.launch {
+                                try {
+                                    withContext(Dispatchers.IO) { repository.moveLayer(project.id, layer.id, -1); reload() }
+                                } catch (e: Exception) { error = e.message ?: "Не удалось опустить слой" }
+                            }
+                        }, enabled = layer.position > 0, modifier = Modifier.size(30.dp)) {
+                            Icon(Icons.Default.KeyboardArrowDown, "Опустить слой", tint = Color.LightGray)
                         }
                         IconButton(onClick = { renameLayer = layer; renameValue = layer.name }, modifier = Modifier.size(36.dp)) {
                             Icon(Icons.Default.Edit, "Переименовать слой", tint = Color.LightGray)
