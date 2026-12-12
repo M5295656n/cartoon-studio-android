@@ -22,8 +22,10 @@ object ProjectImageAnimation {
         val after = ordered.first { it.framePosition >= framePosition }
         if (before.framePosition == after.framePosition) return before.copy(framePosition = framePosition)
 
-        val progress = (framePosition - before.framePosition).toFloat() /
+        val linearProgress = (framePosition - before.framePosition).toFloat() /
             (after.framePosition - before.framePosition).toFloat()
+        // Smoothstep eases motion in and out, avoiding abrupt starts and stops.
+        val progress = linearProgress * linearProgress * (3f - 2f * linearProgress)
         val rotationDelta = ((after.rotation - before.rotation + 540f) % 360f) - 180f
         val rotation = ((before.rotation + rotationDelta * progress) % 360f + 360f) % 360f
 
