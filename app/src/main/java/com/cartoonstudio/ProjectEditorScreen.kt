@@ -142,7 +142,7 @@ fun ProjectEditorScreen(project: StudioProject, repository: ProjectRepository, o
                                 "Изображение должно быть не больше 20 МБ"
                             }
                             val bitmap = decodeProjectImage(target.absolutePath)
-                                ?: error("Не удалось прочитать изображение")
+                                ?: throw IllegalArgumentException("Не удалось прочитать изображение")
                             bitmap
                         }
                         val heightPerWidth = decoded.height.toFloat() / decoded.width *
