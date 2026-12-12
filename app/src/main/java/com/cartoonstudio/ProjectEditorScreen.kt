@@ -143,7 +143,7 @@ fun ProjectEditorScreen(project: StudioProject, repository: ProjectRepository, o
             }
             Spacer(Modifier.height(8.dp))
             BoxWithConstraints(
-                Modifier.fillMaxWidth().heightIn(max = 300.dp)
+                Modifier.fillMaxWidth()
                     .background(Color(0xFF242A38), RoundedCornerShape(12.dp)).padding(8.dp),
                 contentAlignment = Alignment.Center
             ) {
