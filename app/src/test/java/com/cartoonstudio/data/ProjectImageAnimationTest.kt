@@ -2,6 +2,7 @@ package com.cartoonstudio.data
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Test
 
 class ProjectImageAnimationTest {
@@ -43,6 +44,6 @@ class ProjectImageAnimationTest {
 
     @Test
     fun returnsNullWithoutKeyframes() {
-        assertEquals(null, ProjectImageAnimation.evaluate(emptyList(), 4))
+        assertNull(ProjectImageAnimation.evaluate(emptyList(), 4))
     }
 }
