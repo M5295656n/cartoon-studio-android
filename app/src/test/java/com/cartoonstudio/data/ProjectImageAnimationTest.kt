@@ -34,6 +34,16 @@ class ProjectImageAnimationTest {
     }
 
     @Test
+    fun easesMotionAtQuarterProgress() {
+        val result = ProjectImageAnimation.evaluate(
+            listOf(key(0, 0.1f), key(24, 0.7f)),
+            6
+        )
+        // Smoothstep(0.25) = 0.15625; linear interpolation would be 0.25.
+        assertEquals(0.19375f, result!!.x, 0.0001f)
+    }
+
+    @Test
     fun rotatesAlongShortestPathAcrossZeroDegrees() {
         val result = ProjectImageAnimation.evaluate(
             listOf(key(0, 0.2f, 350f), key(10, 0.2f, 10f)),
