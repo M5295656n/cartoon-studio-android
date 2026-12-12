@@ -37,6 +37,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.cartoonstudio.data.AnimationFrame
+import com.cartoonstudio.data.AnimatedObjectTrack
 import com.cartoonstudio.data.CanvasStroke
 import com.cartoonstudio.data.NormalizedPoint
 import com.cartoonstudio.data.ProjectImage
@@ -100,6 +101,7 @@ fun ProjectEditorScreen(project: StudioProject, repository: ProjectRepository, o
     var framePreviews by remember { mutableStateOf<Map<String, List<CanvasStroke>>>(emptyMap()) }
     var imagePreviews by remember { mutableStateOf<Map<String, List<ProjectImage>>>(emptyMap()) }
     var keyframeFrameIds by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var objectTracks by remember { mutableStateOf<List<AnimatedObjectTrack>>(emptyList()) }
     var keyframeNotice by remember { mutableStateOf<String?>(null) }
     var decodedImages by remember { mutableStateOf<Map<String, ImageBitmap>>(emptyMap()) }
     val context = LocalContext.current
@@ -189,6 +191,7 @@ fun ProjectEditorScreen(project: StudioProject, repository: ProjectRepository, o
             frames.associate { frame -> frame.id to repository.getImages(project.id, frame.id) }
         }
         keyframeFrameIds = withContext(Dispatchers.IO) { repository.getKeyframeFrameIds(project.id) }
+        objectTracks = withContext(Dispatchers.IO) { repository.getAnimatedObjectTracks(project.id) }
         decodedImages = withContext(Dispatchers.IO) {
             imagePreviews.values.flatten().distinctBy { it.id }.mapNotNull { image ->
                 val bitmap = decodeProjectImage(image.filePath)
@@ -620,6 +623,57 @@ fun ProjectEditorScreen(project: StudioProject, repository: ProjectRepository, o
                             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(3.dp)) {
                                 Text((index + 1).toString(), color = Color.White, fontSize = 10.sp)
                                 if (frame.id in keyframeFrameIds) Text("◆", color = Color(0xFFFFC857), fontSize = 9.sp)
+                            }
+                        }
+                    }
+                }
+            }
+            if (objectTracks.isNotEmpty()) {
+                Spacer(Modifier.height(8.dp))
+                Text("ДОРОЖКИ ОБЪЕКТОВ", color = Color.LightGray, fontSize = 11.sp)
+                Text("У каждого объекта своя линия ключевых кадров. Нажми на объект или ромб, чтобы перейти к его позе.",
+                    color = Color(0xFF9CA5B8), fontSize = 10.sp)
+                objectTracks.forEachIndexed { trackIndex, track ->
+                    Column(
+                        Modifier.fillMaxWidth().background(
+                            if (selectedImageId == track.id) Color(0xFF34304F) else EditorPanel,
+                            RoundedCornerShape(8.dp)
+                        ).padding(horizontal = 6.dp, vertical = 4.dp)
+                    ) {
+                        TextButton(
+                            onClick = { objectMode = true; selectedImageId = track.id },
+                            contentPadding = PaddingValues(horizontal = 4.dp, vertical = 0.dp)
+                        ) {
+                            Text("Объект ${trackIndex + 1} · ${track.filePath.substringAfterLast('/')}",
+                                color = if (selectedImageId == track.id) Color(0xFFB7AFFF) else Color.White,
+                                fontSize = 11.sp, maxLines = 1)
+                        }
+                        Row(
+                            Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(3.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            frames.forEachIndexed { index, frame ->
+                                Surface(
+                                    onClick = {
+                                        isPlaying = false
+                                        frameIndex = index
+                                        objectMode = true
+                                        selectedImageId = track.id
+                                    },
+                                    modifier = Modifier.size(width = 23.dp, height = 22.dp),
+                                    color = if (index == frameIndex && selectedImageId == track.id)
+                                        Color(0xFF554B83) else Color(0xFF252C3A),
+                                    shape = RoundedCornerShape(4.dp)
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Text(
+                                            if (index in track.keyframePositions) "◆" else "·",
+                                            color = if (index in track.keyframePositions) Color(0xFFFFC857) else Color(0xFF596174),
+                                            fontSize = if (index in track.keyframePositions) 11.sp else 13.sp
+                                        )
+                                    }
+                                }
                             }
                         }
                     }
