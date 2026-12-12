@@ -133,7 +133,7 @@ fun ProjectEditorScreen(project: StudioProject, repository: ProjectRepository, o
             )
         }
     ) { padding ->
-        Column(Modifier.fillMaxSize().padding(padding).padding(horizontal = 12.dp)) {
+        Column(Modifier.fillMaxSize().padding(padding).verticalScroll(rememberScrollState()).padding(horizontal = 12.dp)) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Text("ХОЛСТ", color = Color.LightGray, fontSize = 11.sp)
                 Spacer(Modifier.weight(1f))
@@ -141,13 +141,16 @@ fun ProjectEditorScreen(project: StudioProject, repository: ProjectRepository, o
                     color = if (onionSkin) Color(0xFFB7AFFF) else Color.LightGray, fontSize = 11.sp)
             }
             Spacer(Modifier.height(8.dp))
-            Box(
-                Modifier.fillMaxWidth().weight(1f).background(Color(0xFF242A38), RoundedCornerShape(12.dp)).padding(8.dp),
+            BoxWithConstraints(
+                Modifier.fillMaxWidth().heightIn(max = 300.dp)
+                    .background(Color(0xFF242A38), RoundedCornerShape(12.dp)).padding(8.dp),
                 contentAlignment = Alignment.Center
             ) {
+                val canvasRatio = project.format.width.toFloat() / project.format.height.toFloat()
+                val fittedCanvasHeight = minOf(maxHeight, maxWidth / canvasRatio)
+                val fittedCanvasWidth = fittedCanvasHeight * canvasRatio
                 Canvas(
-                    Modifier.fillMaxWidth()
-                        .aspectRatio(project.format.width.toFloat() / project.format.height.toFloat())
+                    Modifier.size(fittedCanvasWidth, fittedCanvasHeight)
                         .background(Color.White, RoundedCornerShape(3.dp))
                         .border(1.dp, Color(0xFF596174), RoundedCornerShape(3.dp))
                         .onSizeChanged { canvasSize = it }
@@ -332,7 +335,7 @@ fun ProjectEditorScreen(project: StudioProject, repository: ProjectRepository, o
                 }) { Icon(Icons.Default.Add, null); Text("Добавить слой") }
             }
             Column(
-                Modifier.fillMaxWidth().weight(0.65f, fill = false),
+                Modifier.fillMaxWidth(),
                 verticalArrangement = Arrangement.spacedBy(5.dp)
             ) {
                 layers.reversed().forEach { layer ->
