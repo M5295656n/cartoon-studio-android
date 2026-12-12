@@ -15,5 +15,14 @@ data class CanvasStroke(
     val layerId: String,
     val points: List<NormalizedPoint>,
     val color: Long,
-    val width: Float
+    val width: Float,
+    val frameId: String
+)
+
+
+data class AnimationFrame(
+    val id: String,
+    val projectId: String,
+    val name: String,
+    val position: Int
 )

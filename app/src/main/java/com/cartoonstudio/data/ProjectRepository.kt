@@ -37,6 +37,8 @@ class ProjectRepository(context: Context) {
                 db.insertOrThrow("projects", null, project.toValues())
                 val layer = ProjectLayer(UUID.randomUUID().toString(), project.id, "Слой 1", 0, true)
                 db.insertOrThrow("project_layers", null, layer.toValues())
+                val frame = AnimationFrame(UUID.randomUUID().toString(), project.id, "Кадр 1", 0)
+                db.insertOrThrow("animation_frames", null, frame.toValues())
                 db.setTransactionSuccessful()
             } finally { db.endTransaction() }
         } catch (error: SQLiteConstraintException) {
@@ -114,9 +116,65 @@ class ProjectRepository(context: Context) {
         touchProject(projectId)
     }
 
-    fun getStrokes(projectId: String): List<CanvasStroke> {
+    fun getFrames(projectId: String): List<AnimationFrame> {
+        val result = mutableListOf<AnimationFrame>()
+        val cursor = database.readableDatabase.query(
+            "animation_frames", null, "project_id = ?", arrayOf(projectId), null, null, "position ASC"
+        )
+        cursor.use { c ->
+            while (c.moveToNext()) result += AnimationFrame(
+                c.getString(c.getColumnIndexOrThrow("id")), projectId,
+                c.getString(c.getColumnIndexOrThrow("name")),
+                c.getInt(c.getColumnIndexOrThrow("position"))
+            )
+        }
+        return result
+    }
+
+    fun addFrame(projectId: String, copyFromFrameId: String? = null): AnimationFrame {
+        val db = database.writableDatabase
+        val frames = getFrames(projectId)
+        val frame = AnimationFrame(UUID.randomUUID().toString(), projectId, "Кадр ${frames.size + 1}", frames.size)
+        db.beginTransaction()
+        try {
+            db.insertOrThrow("animation_frames", null, frame.toValues())
+            if (copyFromFrameId != null) {
+                db.execSQL(
+                    """INSERT INTO canvas_strokes
+                        (id, project_id, layer_id, points, color, stroke_width, created_at, frame_id)
+                        SELECT lower(hex(randomblob(16))), project_id, layer_id, points, color,
+                               stroke_width, ?, ?
+                        FROM canvas_strokes WHERE frame_id = ?""".trimIndent(),
+                    arrayOf(System.currentTimeMillis(), frame.id, copyFromFrameId)
+                )
+            }
+            db.setTransactionSuccessful()
+        } finally { db.endTransaction() }
+        touchProject(projectId)
+        return frame
+    }
+
+    fun deleteFrame(projectId: String, frameId: String) {
+        val frames = getFrames(projectId)
+        require(frames.size > 1) { "В мультфильме должен остаться хотя бы один кадр" }
+        check(database.writableDatabase.delete("animation_frames", "id = ? AND project_id = ?", arrayOf(frameId, projectId)) == 1) {
+            "Кадр не найден"
+        }
+        getFrames(projectId).forEachIndexed { index, frame ->
+            database.writableDatabase.update(
+                "animation_frames", ContentValues().apply { put("position", index) },
+                "id = ?", arrayOf(frame.id)
+            )
+        }
+        touchProject(projectId)
+    }
+
+    fun getStrokes(projectId: String, frameId: String): List<CanvasStroke> {
         val result = mutableListOf<CanvasStroke>()
-        val cursor = database.readableDatabase.query("canvas_strokes", null, "project_id = ?", arrayOf(projectId), null, null, "created_at ASC")
+        val cursor = database.readableDatabase.query(
+            "canvas_strokes", null, "project_id = ? AND frame_id = ?",
+            arrayOf(projectId, frameId), null, null, "created_at ASC"
+        )
         cursor.use { c ->
             while (c.moveToNext()) {
                 val encoded = c.getString(c.getColumnIndexOrThrow("points"))
@@ -131,19 +189,21 @@ class ProjectRepository(context: Context) {
                     c.getString(c.getColumnIndexOrThrow("layer_id")),
                     points,
                     c.getLong(c.getColumnIndexOrThrow("color")),
-                    c.getFloat(c.getColumnIndexOrThrow("stroke_width"))
+                    c.getFloat(c.getColumnIndexOrThrow("stroke_width")),
+                    frameId
                 )
             }
         }
         return result
     }
 
-    fun addStroke(projectId: String, layerId: String, points: List<NormalizedPoint>, color: Long, width: Float) {
+    fun addStroke(projectId: String, layerId: String, frameId: String, points: List<NormalizedPoint>, color: Long, width: Float) {
         if (points.size < 2) return
         val encoded = points.joinToString(";") { "${it.x},${it.y}" }
         val values = ContentValues().apply {
             put("id", UUID.randomUUID().toString()); put("project_id", projectId); put("layer_id", layerId)
-            put("points", encoded); put("color", color); put("stroke_width", width); put("created_at", System.currentTimeMillis())
+            put("points", encoded); put("color", color); put("stroke_width", width)
+            put("created_at", System.currentTimeMillis()); put("frame_id", frameId)
         }
         database.writableDatabase.insertOrThrow("canvas_strokes", null, values)
         touchProject(projectId)
@@ -154,6 +214,11 @@ class ProjectRepository(context: Context) {
     }
 
     private fun getById(id: String): StudioProject? = getAll().firstOrNull { it.id == id }
+
+    private fun AnimationFrame.toValues() = ContentValues().apply {
+        put("id", id); put("project_id", projectId); put("name", name)
+        put("position", position); put("created_at", System.currentTimeMillis())
+    }
 
     private fun ProjectLayer.toValues() = ContentValues().apply {
         put("id", id); put("project_id", projectId); put("name", name); put("position", position)

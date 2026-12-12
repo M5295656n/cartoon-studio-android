@@ -14,6 +14,8 @@ internal class ProjectDatabase(context: Context) :
     override fun onCreate(db: SQLiteDatabase) {
         createProjects(db)
         createEditorTables(db)
+        createAnimationTables(db)
+        addFrameReferenceColumn(db)
     }
 
     private fun createProjects(db: SQLiteDatabase) {
@@ -61,10 +63,29 @@ internal class ProjectDatabase(context: Context) :
         db.execSQL("CREATE INDEX index_strokes_layer ON canvas_strokes(layer_id, created_at)")
     }
 
+    private fun createAnimationTables(db: SQLiteDatabase) {
+        db.execSQL(
+            """CREATE TABLE animation_frames (
+                id TEXT NOT NULL PRIMARY KEY,
+                project_id TEXT NOT NULL,
+                name TEXT NOT NULL,
+                position INTEGER NOT NULL,
+                created_at INTEGER NOT NULL,
+                FOREIGN KEY(project_id) REFERENCES projects(id) ON DELETE CASCADE
+            )""".trimIndent()
+        )
+        db.execSQL("CREATE INDEX index_frames_project_position ON animation_frames(project_id, position)")
+    }
+
+    private fun addFrameReferenceColumn(db: SQLiteDatabase) {
+        db.execSQL(
+            "ALTER TABLE canvas_strokes ADD COLUMN frame_id TEXT REFERENCES animation_frames(id) ON DELETE CASCADE"
+        )
+    }
+
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
         if (oldVersion < 2) {
             createEditorTables(db)
-            // Preserve existing projects and give each one its first editable layer.
             db.execSQL(
                 """INSERT INTO project_layers
                     (id, project_id, name, position, is_visible, created_at)
@@ -73,10 +94,31 @@ internal class ProjectDatabase(context: Context) :
                     FROM projects""".trimIndent()
             )
         }
+        if (oldVersion < 4) {
+            createAnimationTables(db)
+            addFrameReferenceColumn(db)
+            db.execSQL(
+                """INSERT INTO animation_frames (id, project_id, name, position, created_at)
+                    SELECT lower(hex(randomblob(16))), id, 'Кадр 1', 0,
+                           CAST(strftime('%s','now') AS INTEGER) * 1000
+                    FROM projects""".trimIndent()
+            )
+            db.execSQL(
+                """UPDATE canvas_strokes
+                    SET frame_id = (
+                        SELECT animation_frames.id
+                        FROM animation_frames
+                        WHERE animation_frames.project_id = canvas_strokes.project_id
+                        ORDER BY animation_frames.position ASC
+                        LIMIT 1
+                    )
+                    WHERE frame_id IS NULL""".trimIndent()
+            )
+        }
     }
 
     companion object {
         private const val DATABASE_NAME = "cartoon_studio_projects.db"
-        private const val DATABASE_VERSION = 3
+        private const val DATABASE_VERSION = 4
     }
 }

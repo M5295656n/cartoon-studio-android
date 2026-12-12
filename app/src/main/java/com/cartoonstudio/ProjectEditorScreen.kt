@@ -4,9 +4,11 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
@@ -23,12 +25,14 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.cartoonstudio.data.AnimationFrame
 import com.cartoonstudio.data.CanvasStroke
 import com.cartoonstudio.data.NormalizedPoint
 import com.cartoonstudio.data.ProjectLayer
 import com.cartoonstudio.data.ProjectRepository
 import com.cartoonstudio.data.StudioProject
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -41,6 +45,10 @@ private val BrushColors = listOf(Color(0xFF171717), Color(0xFFE53935), Color(0xF
 fun ProjectEditorScreen(project: StudioProject, repository: ProjectRepository, onBack: () -> Unit) {
     val scope = rememberCoroutineScope()
     var layers by remember { mutableStateOf<List<ProjectLayer>>(emptyList()) }
+    var frames by remember { mutableStateOf<List<AnimationFrame>>(emptyList()) }
+    var frameIndex by remember { mutableIntStateOf(0) }
+    var isPlaying by remember { mutableStateOf(false) }
+    val currentFrame = frames.getOrNull(frameIndex)
     var strokes by remember { mutableStateOf<List<CanvasStroke>>(emptyList()) }
     var selectedLayerId by remember { mutableStateOf<String?>(null) }
     var brushColor by remember { mutableStateOf(BrushColors.first()) }
@@ -51,14 +59,27 @@ fun ProjectEditorScreen(project: StudioProject, repository: ProjectRepository, o
     var renameValue by remember { mutableStateOf("") }
 
     suspend fun reload() {
-        val result = withContext(Dispatchers.IO) { repository.getLayers(project.id) to repository.getStrokes(project.id) }
-        layers = result.first
-        strokes = result.second
+        layers = withContext(Dispatchers.IO) { repository.getLayers(project.id) }
+        frames = withContext(Dispatchers.IO) { repository.getFrames(project.id) }
+        if (frameIndex >= frames.size) frameIndex = (frames.size - 1).coerceAtLeast(0)
         if (selectedLayerId !in layers.map { it.id }) selectedLayerId = layers.lastOrNull()?.id
     }
 
     LaunchedEffect(project.id) {
         try { reload() } catch (e: Exception) { error = e.message ?: "Не удалось загрузить холст" }
+    }
+    LaunchedEffect(currentFrame?.id) {
+        val frameId = currentFrame?.id ?: return@LaunchedEffect
+        try { strokes = withContext(Dispatchers.IO) { repository.getStrokes(project.id, frameId) } }
+        catch (e: Exception) { error = e.message ?: "Не удалось загрузить кадр" }
+    }
+    LaunchedEffect(isPlaying, frames.size) {
+        if (isPlaying && frames.size > 1) {
+            while (true) {
+                delay((1000L / project.frameRate).coerceAtLeast(1L))
+                frameIndex = (frameIndex + 1) % frames.size
+            }
+        }
     }
 
     Scaffold(
@@ -93,22 +114,24 @@ fun ProjectEditorScreen(project: StudioProject, repository: ProjectRepository, o
                         .background(Color.White, RoundedCornerShape(3.dp))
                         .border(1.dp, Color(0xFF596174), RoundedCornerShape(3.dp))
                         .onSizeChanged { canvasSize = it }
-                        .pointerInput(selectedLayerId, brushColor, canvasSize) {
+                        .pointerInput(currentFrame?.id, selectedLayerId, brushColor, canvasSize, isPlaying) {
+                            if (!isPlaying) {
                             detectDragGestures(
                                 onDragStart = { start -> drawingPoints = listOf(start) },
                                 onDrag = { change, _ -> drawingPoints = drawingPoints + change.position; change.consume() },
                                 onDragEnd = {
                                     val layerId = selectedLayerId
+                                    val frameId = currentFrame?.id
                                     val size = canvasSize
-                                    if (layerId != null && size.width > 0 && size.height > 0 && drawingPoints.size > 1) {
+                                    if (layerId != null && frameId != null && size.width > 0 && size.height > 0 && drawingPoints.size > 1) {
                                         val normalized = drawingPoints.map {
                                             NormalizedPoint((it.x / size.width).coerceIn(0f, 1f), (it.y / size.height).coerceIn(0f, 1f))
                                         }
                                         val colorValue = brushColor.value.toLong()
                                         scope.launch {
                                             try {
-                                                withContext(Dispatchers.IO) { repository.addStroke(project.id, layerId, normalized, colorValue, 0.006f) }
-                                                strokes = withContext(Dispatchers.IO) { repository.getStrokes(project.id) }
+                                                withContext(Dispatchers.IO) { repository.addStroke(project.id, layerId, frameId, normalized, colorValue, 0.006f) }
+                                                strokes = withContext(Dispatchers.IO) { repository.getStrokes(project.id, frameId) }
                                             } catch (e: Exception) { error = e.message ?: "Не удалось сохранить рисунок" }
                                         }
                                     }
@@ -116,6 +139,7 @@ fun ProjectEditorScreen(project: StudioProject, repository: ProjectRepository, o
                                 },
                                 onDragCancel = { drawingPoints = emptyList() }
                             )
+                            }
                         }
                 ) {
                     val visibleIds = layers.filter { it.visible }.map { it.id }.toSet()
@@ -140,7 +164,57 @@ fun ProjectEditorScreen(project: StudioProject, repository: ProjectRepository, o
                     }
                 }
             }
-            Spacer(Modifier.height(10.dp))
+            Spacer(Modifier.height(8.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("КАДРЫ", color = Color.LightGray, fontSize = 11.sp)
+                Spacer(Modifier.weight(1f))
+                IconButton(onClick = { isPlaying = !isPlaying }, enabled = frames.size > 1) {
+                    Icon(if (isPlaying) Icons.Default.Stop else Icons.Default.PlayArrow,
+                        if (isPlaying) "Остановить" else "Воспроизвести", tint = Color(0xFFB7AFFF))
+                }
+                IconButton(onClick = {
+                    val frame = currentFrame ?: return@IconButton
+                    scope.launch {
+                        try {
+                            val added = withContext(Dispatchers.IO) { repository.addFrame(project.id, frame.id) }
+                            reload()
+                            frameIndex = frames.indexOfFirst { it.id == added.id }.coerceAtLeast(0)
+                        } catch (e: Exception) { error = e.message ?: "Не удалось дублировать кадр" }
+                    }
+                }, enabled = currentFrame != null && !isPlaying) {
+                    Icon(Icons.Default.ContentCopy, "Дублировать кадр", tint = Color.LightGray)
+                }
+                IconButton(onClick = {
+                    val frame = currentFrame ?: return@IconButton
+                    scope.launch {
+                        try {
+                            withContext(Dispatchers.IO) { repository.deleteFrame(project.id, frame.id) }
+                            reload()
+                        } catch (e: Exception) { error = e.message ?: "Не удалось удалить кадр" }
+                    }
+                }, enabled = frames.size > 1 && !isPlaying) {
+                    Icon(Icons.Default.Delete, "Удалить кадр", tint = Color(0xFFFF8A80))
+                }
+                TextButton(onClick = {
+                    scope.launch {
+                        try {
+                            val added = withContext(Dispatchers.IO) { repository.addFrame(project.id) }
+                            reload()
+                            frameIndex = frames.indexOfFirst { it.id == added.id }.coerceAtLeast(0)
+                        } catch (e: Exception) { error = e.message ?: "Не удалось добавить кадр" }
+                    }
+                }, enabled = !isPlaying) { Icon(Icons.Default.Add, null); Text("Кадр") }
+            }
+            Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                frames.forEachIndexed { index, frame ->
+                    FilterChip(selected = index == frameIndex,
+                        onClick = { isPlaying = false; frameIndex = index },
+                        label = { Text((index + 1).toString()) })
+                }
+            }
+            Text(frames.size.toString() + " кадров · " + project.frameRate + " кадр/с", color = Color.LightGray, fontSize = 10.sp)
+            Spacer(Modifier.height(6.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text("КИСТЬ", color = Color.LightGray, fontSize = 11.sp)
                 Spacer(Modifier.width(10.dp))
