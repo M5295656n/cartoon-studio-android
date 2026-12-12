@@ -99,6 +99,8 @@ fun ProjectEditorScreen(project: StudioProject, repository: ProjectRepository, o
     var frames by remember { mutableStateOf<List<AnimationFrame>>(emptyList()) }
     var framePreviews by remember { mutableStateOf<Map<String, List<CanvasStroke>>>(emptyMap()) }
     var imagePreviews by remember { mutableStateOf<Map<String, List<ProjectImage>>>(emptyMap()) }
+    var keyframeFrameIds by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var keyframeNotice by remember { mutableStateOf<String?>(null) }
     var decodedImages by remember { mutableStateOf<Map<String, ImageBitmap>>(emptyMap()) }
     val context = LocalContext.current
     var frameIndex by remember { mutableIntStateOf(0) }
@@ -184,6 +186,7 @@ fun ProjectEditorScreen(project: StudioProject, repository: ProjectRepository, o
         imagePreviews = withContext(Dispatchers.IO) {
             frames.associate { frame -> frame.id to repository.getImages(project.id, frame.id) }
         }
+        keyframeFrameIds = withContext(Dispatchers.IO) { repository.getKeyframeFrameIds(project.id) }
         decodedImages = withContext(Dispatchers.IO) {
             imagePreviews.values.flatten().distinctBy { it.id }.mapNotNull { image ->
                 val bitmap = decodeProjectImage(image.filePath)
@@ -223,17 +226,23 @@ fun ProjectEditorScreen(project: StudioProject, repository: ProjectRepository, o
         val current = imagePreviews[frameId].orEmpty().firstOrNull { it.id == selectedImageId } ?: return
         val updated = transform(current)
         imagePreviews = imagePreviews + (frameId to imagePreviews[frameId].orEmpty().map { if (it.id == updated.id) updated else it })
-        scope.launch {
-            try {
-                withContext(Dispatchers.IO) { repository.updateImageTransform(project.id, updated) }
-                if (updated.animationObjectId != null) reload()
-            } catch (e: Exception) {
-                error = e.message ?: "Не удалось сохранить положение объекта"
+        // Animated objects are edited as a preview. The user explicitly saves
+        // their pose with the Key button so an accidental drag cannot overwrite
+        // the previous keyframe.
+        if (updated.animationObjectId == null) {
+            scope.launch {
                 try {
-                    val refreshed = withContext(Dispatchers.IO) { repository.getImages(project.id, frameId) }
-                    imagePreviews = imagePreviews + (frameId to refreshed)
-                } catch (_: Exception) { }
+                    withContext(Dispatchers.IO) { repository.updateImageTransform(project.id, updated) }
+                } catch (e: Exception) {
+                    error = e.message ?: "Не удалось сохранить положение объекта"
+                    try {
+                        val refreshed = withContext(Dispatchers.IO) { repository.getImages(project.id, frameId) }
+                        imagePreviews = imagePreviews + (frameId to refreshed)
+                    } catch (_: Exception) { }
+                }
             }
+        } else {
+            keyframeNotice = "Положение изменено. Нажми «Ключ», чтобы сохранить его."
         }
     }
     val previousStrokes = frames.getOrNull(frameIndex - 1)?.let { framePreviews[it.id] }.orEmpty()
@@ -345,15 +354,16 @@ fun ProjectEditorScreen(project: StudioProject, repository: ProjectRepository, o
                                             val frameId = currentFrame?.id
                                             val id = activeImageId
                                             val image = if (frameId != null && id != null) imagePreviews[frameId].orEmpty().firstOrNull { it.id == id } else null
-                                            if (moved && image != null) {
+                                            if (moved && image != null && image.animationObjectId == null) {
                                                 scope.launch {
                                                     try {
                                                         withContext(Dispatchers.IO) { repository.updateImageTransform(project.id, image) }
-                                                        if (image.animationObjectId != null) reload()
                                                     } catch (e: Exception) {
                                                         error = e.message ?: "Не удалось сохранить перемещение"
                                                     }
                                                 }
+                                            } else if (moved && image?.animationObjectId != null) {
+                                                keyframeNotice = "Положение изменено. Нажми «Ключ», чтобы сохранить его."
                                             }
                                             activeImageId = null
                                         },
@@ -458,12 +468,15 @@ fun ProjectEditorScreen(project: StudioProject, repository: ProjectRepository, o
                             scope.launch {
                                 try {
                                     withContext(Dispatchers.IO) { repository.setImageKeyframe(project.id, image) }
+                                    keyframeNotice = "Ключ сохранён · кадр ${(currentFrame?.position ?: 0) + 1}"
+                                    reload()
                                 } catch (e: Exception) {
                                     error = e.message ?: "Не удалось сохранить ключевой кадр"
                                 }
                             }
-                        }) { Text("Ключ") }
+                        }) { Text("Сохранить ключ") }
                     }
+                    if (keyframeNotice != null) Text(keyframeNotice!!, color = Color(0xFFB7AFFF), fontSize = 10.sp, maxLines = 1)
                     Spacer(Modifier.weight(1f))
                     TextButton(onClick = { changeSelectedImage { ProjectImageTransform.scale(it, 0.9f) } }) { Text("− Размер") }
                     TextButton(onClick = { changeSelectedImage { ProjectImageTransform.scale(it, 1.1f) } }) { Text("+ Размер") }
@@ -493,6 +506,23 @@ fun ProjectEditorScreen(project: StudioProject, repository: ProjectRepository, o
             Spacer(Modifier.height(6.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text("КАДРЫ", color = Color.LightGray, fontSize = 11.sp)
+                if (selectedImage?.animationObjectId != null) {
+                    TextButton(onClick = {
+                        val frame = currentFrame ?: return@TextButton
+                        scope.launch {
+                            try {
+                                val last = withContext(Dispatchers.IO) {
+                                    repository.addFramesAfter(project.id, frame.id, 12)
+                                }
+                                reload()
+                                frameIndex = frames.indexOfFirst { it.id == last.id }.coerceAtLeast(0)
+                                keyframeNotice = "Добавлены 12 промежуточных кадров"
+                            } catch (e: Exception) {
+                                error = e.message ?: "Не удалось добавить интервал"
+                            }
+                        }
+                    }, enabled = !isPlaying) { Text("Интервал +12") }
+                }
                 Spacer(Modifier.weight(1f))
                 IconButton(onClick = { onionSkin = !onionSkin }, enabled = !isPlaying) {
                     Icon(Icons.Default.Layers, "Луковая кожа", tint = if (onionSkin) Color(0xFFB7AFFF) else Color.LightGray)
@@ -547,7 +577,10 @@ fun ProjectEditorScreen(project: StudioProject, repository: ProjectRepository, o
                             Canvas(Modifier.size(width = 58.dp, height = 38.dp).background(Color.White, RoundedCornerShape(3.dp))) {
                                 drawStrokeSet(framePreviews[frame.id].orEmpty(), visibleLayerIds)
                             }
-                            Text((index + 1).toString(), color = Color.White, fontSize = 10.sp)
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+                                Text((index + 1).toString(), color = Color.White, fontSize = 10.sp)
+                                if (frame.id in keyframeFrameIds) Text("◆", color = Color(0xFFFFC857), fontSize = 9.sp)
+                            }
                         }
                     }
                 }
