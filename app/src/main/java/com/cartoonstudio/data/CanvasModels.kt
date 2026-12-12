@@ -1,0 +1,19 @@
+package com.cartoonstudio.data
+
+data class ProjectLayer(
+    val id: String,
+    val projectId: String,
+    val name: String,
+    val position: Int,
+    val visible: Boolean
+)
+
+data class NormalizedPoint(val x: Float, val y: Float)
+
+data class CanvasStroke(
+    val id: String,
+    val layerId: String,
+    val points: List<NormalizedPoint>,
+    val color: Long,
+    val width: Float
+)

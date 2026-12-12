@@ -37,11 +37,8 @@ fun CartoonStudioApp() {
     }
 
     LaunchedEffect(Unit) {
-        try {
-            reloadProjects()
-        } catch (error: Exception) {
-            errorMessage = error.message ?: "Ошибка чтения проектов"
-        }
+        try { reloadProjects() }
+        catch (error: Exception) { errorMessage = error.message ?: "Ошибка чтения проектов" }
     }
 
     MaterialTheme(colorScheme = darkColorScheme(
@@ -59,9 +56,7 @@ fun CartoonStudioApp() {
                             val project = StudioProject.create(name, mode, format)
                             withContext(Dispatchers.IO) { repository.create(project) }
                             reloadProjects()
-                        } catch (error: Exception) {
-                            errorMessage = error.message ?: "Не удалось создать проект"
-                        }
+                        } catch (error: Exception) { errorMessage = error.message ?: "Не удалось создать проект" }
                     }
                 },
                 onOpen = { project ->
@@ -69,9 +64,7 @@ fun CartoonStudioApp() {
                         try {
                             selectedProject = withContext(Dispatchers.IO) { repository.markOpened(project.id) }
                             reloadProjects()
-                        } catch (error: Exception) {
-                            errorMessage = error.message ?: "Не удалось открыть проект"
-                        }
+                        } catch (error: Exception) { errorMessage = error.message ?: "Не удалось открыть проект" }
                     }
                 },
                 onRename = { project, name ->
@@ -79,9 +72,7 @@ fun CartoonStudioApp() {
                         try {
                             withContext(Dispatchers.IO) { repository.rename(project.id, name) }
                             reloadProjects()
-                        } catch (error: Exception) {
-                            errorMessage = error.message ?: "Не удалось переименовать проект"
-                        }
+                        } catch (error: Exception) { errorMessage = error.message ?: "Не удалось переименовать проект" }
                     }
                 },
                 onDuplicate = { project ->
@@ -89,9 +80,7 @@ fun CartoonStudioApp() {
                         try {
                             withContext(Dispatchers.IO) { repository.duplicate(project.id) }
                             reloadProjects()
-                        } catch (error: Exception) {
-                            errorMessage = error.message ?: "Не удалось скопировать проект"
-                        }
+                        } catch (error: Exception) { errorMessage = error.message ?: "Не удалось скопировать проект" }
                     }
                 },
                 onDelete = { project ->
@@ -99,16 +88,14 @@ fun CartoonStudioApp() {
                         try {
                             withContext(Dispatchers.IO) { repository.delete(project.id) }
                             reloadProjects()
-                        } catch (error: Exception) {
-                            errorMessage = error.message ?: "Не удалось удалить проект"
-                        }
+                        } catch (error: Exception) { errorMessage = error.message ?: "Не удалось удалить проект" }
                     }
                 },
                 errorMessage = errorMessage,
                 onErrorDismiss = { errorMessage = null }
             )
         } else {
-            ProjectDetailsScreen(project = opened, onBack = { selectedProject = null })
+            ProjectEditorScreen(project = opened, repository = repository, onBack = { selectedProject = null })
         }
     }
 }

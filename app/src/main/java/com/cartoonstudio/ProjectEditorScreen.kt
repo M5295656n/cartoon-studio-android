@@ -1,0 +1,245 @@
+package com.cartoonstudio
+
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.cartoonstudio.data.CanvasStroke
+import com.cartoonstudio.data.NormalizedPoint
+import com.cartoonstudio.data.ProjectLayer
+import com.cartoonstudio.data.ProjectRepository
+import com.cartoonstudio.data.StudioProject
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+private val EditorBackground = Color(0xFF10131B)
+private val EditorPanel = Color(0xFF1B2130)
+private val BrushColors = listOf(Color(0xFF171717), Color(0xFFE53935), Color(0xFF1565C0), Color(0xFF2E7D32), Color(0xFFFFB300), Color(0xFF8E24AA))
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun ProjectEditorScreen(project: StudioProject, repository: ProjectRepository, onBack: () -> Unit) {
+    val scope = rememberCoroutineScope()
+    var layers by remember { mutableStateOf<List<ProjectLayer>>(emptyList()) }
+    var strokes by remember { mutableStateOf<List<CanvasStroke>>(emptyList()) }
+    var selectedLayerId by remember { mutableStateOf<String?>(null) }
+    var brushColor by remember { mutableStateOf(BrushColors.first()) }
+    var canvasSize by remember { mutableStateOf(IntSize.Zero) }
+    var drawingPoints by remember { mutableStateOf<List<Offset>>(emptyList()) }
+    var error by remember { mutableStateOf<String?>(null) }
+    var renameLayer by remember { mutableStateOf<ProjectLayer?>(null) }
+    var renameValue by remember { mutableStateOf("") }
+
+    suspend fun reload() {
+        val result = withContext(Dispatchers.IO) { repository.getLayers(project.id) to repository.getStrokes(project.id) }
+        layers = result.first
+        strokes = result.second
+        if (selectedLayerId !in layers.map { it.id }) selectedLayerId = layers.lastOrNull()?.id
+    }
+
+    LaunchedEffect(project.id) {
+        try { reload() } catch (e: Exception) { error = e.message ?: "Не удалось загрузить холст" }
+    }
+
+    Scaffold(
+        containerColor = EditorBackground,
+        topBar = {
+            TopAppBar(
+                title = {
+                    Column {
+                        Text(project.name, maxLines = 1, fontSize = 17.sp)
+                        Text("2D-редактор · ${project.format.width}×${project.format.height}", color = Color.LightGray, fontSize = 11.sp)
+                    }
+                },
+                navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.Default.ArrowBack, "Назад") } },
+                colors = TopAppBarDefaults.topAppBarColors(containerColor = EditorBackground, titleContentColor = Color.White)
+            )
+        }
+    ) { padding ->
+        Column(Modifier.fillMaxSize().padding(padding).padding(horizontal = 12.dp)) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Text("ХОЛСТ", color = Color.LightGray, fontSize = 11.sp)
+                Spacer(Modifier.weight(1f))
+                Text("Рисование пальцем", color = Color(0xFFB7AFFF), fontSize = 11.sp)
+            }
+            Spacer(Modifier.height(8.dp))
+            Box(
+                Modifier.fillMaxWidth().weight(1f).background(Color(0xFF242A38), RoundedCornerShape(12.dp)).padding(8.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Canvas(
+                    Modifier.fillMaxWidth()
+                        .aspectRatio(project.format.width.toFloat() / project.format.height.toFloat())
+                        .background(Color.White, RoundedCornerShape(3.dp))
+                        .border(1.dp, Color(0xFF596174), RoundedCornerShape(3.dp))
+                        .onSizeChanged { canvasSize = it }
+                        .pointerInput(selectedLayerId, brushColor, canvasSize) {
+                            detectDragGestures(
+                                onDragStart = { start -> drawingPoints = listOf(start) },
+                                onDrag = { change, _ -> drawingPoints = drawingPoints + change.position; change.consume() },
+                                onDragEnd = {
+                                    val layerId = selectedLayerId
+                                    val size = canvasSize
+                                    if (layerId != null && size.width > 0 && size.height > 0 && drawingPoints.size > 1) {
+                                        val normalized = drawingPoints.map {
+                                            NormalizedPoint((it.x / size.width).coerceIn(0f, 1f), (it.y / size.height).coerceIn(0f, 1f))
+                                        }
+                                        val colorValue = brushColor.value.toLong()
+                                        scope.launch {
+                                            try {
+                                                withContext(Dispatchers.IO) { repository.addStroke(project.id, layerId, normalized, colorValue, 0.006f) }
+                                                strokes = withContext(Dispatchers.IO) { repository.getStrokes(project.id) }
+                                            } catch (e: Exception) { error = e.message ?: "Не удалось сохранить рисунок" }
+                                        }
+                                    }
+                                    drawingPoints = emptyList()
+                                },
+                                onDragCancel = { drawingPoints = emptyList() }
+                            )
+                        }
+                ) {
+                    val visibleIds = layers.filter { it.visible }.map { it.id }.toSet()
+                    strokes.filter { it.layerId in visibleIds }.forEach { stroke ->
+                        if (stroke.points.size > 1) {
+                            val path = Path()
+                            stroke.points.forEachIndexed { index, point ->
+                                val p = Offset(point.x * size.width, point.y * size.height)
+                                if (index == 0) path.moveTo(p.x, p.y) else path.lineTo(p.x, p.y)
+                            }
+                            drawPath(path, Color(stroke.color.toULong()), style = androidx.compose.ui.graphics.drawscope.Stroke(
+                                width = stroke.width * size.minDimension, cap = StrokeCap.Round
+                            ))
+                        }
+                    }
+                    if (drawingPoints.size > 1) {
+                        val path = Path()
+                        drawingPoints.forEachIndexed { index, point ->
+                            if (index == 0) path.moveTo(point.x, point.y) else path.lineTo(point.x, point.y)
+                        }
+                        drawPath(path, brushColor, style = androidx.compose.ui.graphics.drawscope.Stroke(width = 4.dp.toPx(), cap = StrokeCap.Round))
+                    }
+                }
+            }
+            Spacer(Modifier.height(10.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("КИСТЬ", color = Color.LightGray, fontSize = 11.sp)
+                Spacer(Modifier.width(10.dp))
+                BrushColors.forEach { color ->
+                    val selected = brushColor == color
+                    IconButton(onClick = { brushColor = color }, modifier = Modifier.size(34.dp)) {
+                        Box(Modifier.size(if (selected) 23.dp else 19.dp).background(color, RoundedCornerShape(50))
+                            .then(if (selected) Modifier.border(2.dp, Color.White, RoundedCornerShape(50)) else Modifier))
+                    }
+                }
+            }
+            Spacer(Modifier.height(8.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("СЛОИ", color = Color.LightGray, fontSize = 11.sp)
+                Spacer(Modifier.weight(1f))
+                TextButton(onClick = {
+                    scope.launch {
+                        try {
+                            val layer = withContext(Dispatchers.IO) { repository.addLayer(project.id) }
+                            reload()
+                            selectedLayerId = layer.id
+                        } catch (e: Exception) { error = e.message ?: "Не удалось добавить слой" }
+                    }
+                }) { Icon(Icons.Default.Add, null); Text("Добавить слой") }
+            }
+            LazyColumn(
+                Modifier.fillMaxWidth().heightIn(max = 190.dp),
+                verticalArrangement = Arrangement.spacedBy(5.dp),
+                contentPadding = PaddingValues(bottom = 8.dp)
+            ) {
+                items(layers.reversed(), key = { it.id }) { layer ->
+                    Row(
+                        Modifier.fillMaxWidth().background(
+                            if (layer.id == selectedLayerId) Color(0xFF34304F) else EditorPanel,
+                            RoundedCornerShape(10.dp)
+                        ).padding(horizontal = 8.dp, vertical = 2.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        IconButton(onClick = { selectedLayerId = layer.id }, modifier = Modifier.size(36.dp)) {
+                            Icon(if (layer.id == selectedLayerId) Icons.Default.RadioButtonChecked else Icons.Default.Layers,
+                                "Выбрать слой", tint = if (layer.id == selectedLayerId) Color(0xFFB7AFFF) else Color.LightGray)
+                        }
+                        Text(layer.name, color = Color.White, modifier = Modifier.weight(1f), fontSize = 13.sp)
+                        IconButton(onClick = {
+                            scope.launch {
+                                try {
+                                    withContext(Dispatchers.IO) { repository.setLayerVisibility(layer.id, !layer.visible) }
+                                    reload()
+                                } catch (e: Exception) { error = e.message }
+                            }
+                        }, modifier = Modifier.size(36.dp)) {
+                            Icon(if (layer.visible) Icons.Default.Visibility else Icons.Default.VisibilityOff,
+                                "Показать или скрыть слой", tint = Color.LightGray)
+                        }
+                        IconButton(onClick = { renameLayer = layer; renameValue = layer.name }, modifier = Modifier.size(36.dp)) {
+                            Icon(Icons.Default.Edit, "Переименовать слой", tint = Color.LightGray)
+                        }
+                        IconButton(onClick = {
+                            scope.launch {
+                                try {
+                                    withContext(Dispatchers.IO) { repository.deleteLayer(layer.id, project.id) }
+                                    reload()
+                                } catch (e: Exception) { error = e.message ?: "Не удалось удалить слой" }
+                            }
+                        }, modifier = Modifier.size(36.dp)) {
+                            Icon(Icons.Default.Delete, "Удалить слой", tint = Color(0xFFFF8A80))
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    renameLayer?.let { layer ->
+        AlertDialog(
+            onDismissRequest = { renameLayer = null },
+            title = { Text("Переименовать слой") },
+            text = { OutlinedTextField(value = renameValue, onValueChange = { renameValue = it }, singleLine = true) },
+            confirmButton = {
+                TextButton(onClick = {
+                    scope.launch {
+                        try {
+                            withContext(Dispatchers.IO) { repository.renameLayer(layer.id, renameValue) }
+                            reload()
+                            renameLayer = null
+                        } catch (e: Exception) { error = e.message }
+                    }
+                }, enabled = renameValue.isNotBlank()) { Text("Сохранить") }
+            },
+            dismissButton = { TextButton(onClick = { renameLayer = null }) { Text("Отмена") } }
+        )
+    }
+
+    if (error != null) {
+        AlertDialog(
+            onDismissRequest = { error = null },
+            title = { Text("Ошибка") },
+            text = { Text(error.orEmpty()) },
+            confirmButton = { TextButton(onClick = { error = null }) { Text("Понятно") } }
+        )
+    }
+}
