@@ -1,5 +1,8 @@
 package com.cartoonstudio
 
+import android.graphics.BitmapFactory
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -17,17 +20,22 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.cartoonstudio.data.AnimationFrame
 import com.cartoonstudio.data.CanvasStroke
 import com.cartoonstudio.data.NormalizedPoint
+import com.cartoonstudio.data.ProjectImage
 import com.cartoonstudio.data.ProjectLayer
 import com.cartoonstudio.data.ProjectRepository
 import com.cartoonstudio.data.StudioProject
@@ -35,6 +43,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.io.File
+import java.util.UUID
 
 private val EditorBackground = Color(0xFF10131B)
 private val EditorPanel = Color(0xFF1B2130)
@@ -68,6 +78,9 @@ fun ProjectEditorScreen(project: StudioProject, repository: ProjectRepository, o
     var layers by remember { mutableStateOf<List<ProjectLayer>>(emptyList()) }
     var frames by remember { mutableStateOf<List<AnimationFrame>>(emptyList()) }
     var framePreviews by remember { mutableStateOf<Map<String, List<CanvasStroke>>>(emptyMap()) }
+    var importedImages by remember { mutableStateOf<List<ProjectImage>>(emptyList()) }
+    var decodedImages by remember { mutableStateOf<Map<String, ImageBitmap>>(emptyMap()) }
+    val context = LocalContext.current
     var frameIndex by remember { mutableIntStateOf(0) }
     var frameRate by remember { mutableIntStateOf(project.frameRate) }
     var isPlaying by remember { mutableStateOf(false) }
@@ -82,6 +95,62 @@ fun ProjectEditorScreen(project: StudioProject, repository: ProjectRepository, o
     var error by remember { mutableStateOf<String?>(null) }
     var renameLayer by remember { mutableStateOf<ProjectLayer?>(null) }
     var renameValue by remember { mutableStateOf("") }
+    val imagePicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+        if (uri != null) {
+            val layerId = selectedLayerId
+            val frameId = currentFrame?.id
+            if (layerId == null || frameId == null) {
+                error = "Сначала дождись загрузки холста"
+            } else {
+                scope.launch {
+                    var copiedFile: File? = null
+                    try {
+                        val decoded = withContext(Dispatchers.IO) {
+                            val mime = context.contentResolver.getType(uri).orEmpty()
+                            require(mime.startsWith("image/")) { "Выбери файл изображения" }
+                            val extension = when (mime.lowercase()) {
+                                "image/png" -> "png"
+                                "image/webp" -> "webp"
+                                "image/gif" -> "gif"
+                                else -> "jpg"
+                            }
+                            val directory = File(context.filesDir, "project-assets/${project.id}")
+                            check(directory.exists() || directory.mkdirs()) { "Не удалось создать папку изображений" }
+                            val target = File(directory, "${UUID.randomUUID()}.$extension")
+                            copiedFile = target
+                            context.contentResolver.openInputStream(uri).use { input ->
+                                requireNotNull(input) { "Не удалось открыть изображение" }.use { source ->
+                                    target.outputStream().use { output -> source.copyTo(output) }
+                                }
+                            }
+                            require(target.length() in 1..(20L * 1024L * 1024L)) {
+                                "Изображение должно быть не больше 20 МБ"
+                            }
+                            val bitmap = BitmapFactory.decodeFile(target.absolutePath)
+                                ?: error("Не удалось прочитать изображение")
+                            bitmap
+                        }
+                        val width = 0.5f
+                        val height = (width * decoded.height / decoded.width *
+                            project.format.width.toFloat() / project.format.height.toFloat()).coerceAtMost(0.9f)
+                        val image = withContext(Dispatchers.IO) {
+                            repository.addImage(
+                                project.id, layerId, frameId, copiedFile!!.absolutePath,
+                                x = (1f - width) / 2f, y = (1f - height) / 2f,
+                                width = width, height = height
+                            )
+                        }
+                        importedImages = repository.getImages(project.id, frameId)
+                        decodedImages = decodedImages + (image.id to decoded.asImageBitmap())
+                    } catch (e: Exception) {
+                        copiedFile?.delete()
+                        error = e.message ?: "Не удалось импортировать изображение"
+                    }
+                }
+            }
+        }
+    }
+
 
     suspend fun reload() {
         layers = withContext(Dispatchers.IO) { repository.getLayers(project.id) }
@@ -96,7 +165,22 @@ fun ProjectEditorScreen(project: StudioProject, repository: ProjectRepository, o
     LaunchedEffect(project.id) {
         try { reload() } catch (e: Exception) { error = e.message ?: "Не удалось загрузить холст" }
     }
-    LaunchedEffect(currentFrame?.id) { redoStrokes = emptyList() }
+    LaunchedEffect(currentFrame?.id) {
+        redoStrokes = emptyList()
+        val frameId = currentFrame?.id ?: return@LaunchedEffect
+        try {
+            val loaded = withContext(Dispatchers.IO) { repository.getImages(project.id, frameId) }
+            importedImages = loaded
+            decodedImages = withContext(Dispatchers.IO) {
+                loaded.mapNotNull { image ->
+                    val bitmap = BitmapFactory.decodeFile(image.filePath)
+                    if (bitmap == null) null else image.id to bitmap.asImageBitmap()
+                }.toMap()
+            }
+        } catch (e: Exception) {
+            error = e.message ?: "Не удалось загрузить изображения"
+        }
+    }
     LaunchedEffect(currentFrame?.id, isPlaying) {
         // During playback, use the already loaded frame cache. Reading SQLite for
         // every displayed frame can overwhelm the UI thread at 24–60 FPS.
@@ -139,6 +223,14 @@ fun ProjectEditorScreen(project: StudioProject, repository: ProjectRepository, o
         Column(Modifier.fillMaxSize().padding(padding).verticalScroll(rememberScrollState()).padding(horizontal = 12.dp)) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Text("ХОЛСТ", color = Color.LightGray, fontSize = 11.sp)
+                Spacer(Modifier.width(6.dp))
+                TextButton(
+                    onClick = { imagePicker.launch("image/*") },
+                    enabled = !isPlaying && selectedLayerId != null && currentFrame != null
+                ) {
+                    Icon(Icons.Default.AddPhotoAlternate, contentDescription = null)
+                    Text("Импорт")
+                }
                 Spacer(Modifier.weight(1f))
                 Text(if (onionSkin) "Луковая кожа включена" else "Рисование пальцем",
                     color = if (onionSkin) Color(0xFFB7AFFF) else Color.LightGray, fontSize = 11.sp)
@@ -195,6 +287,17 @@ fun ProjectEditorScreen(project: StudioProject, repository: ProjectRepository, o
                     if (onionSkin) {
                         drawStrokeSet(previousStrokes, visibleLayerIds, Color(0xFFE53935), 0.22f)
                         drawStrokeSet(nextStrokes, visibleLayerIds, Color(0xFF1565C0), 0.16f)
+                    }
+                    importedImages.filter { it.layerId in visibleLayerIds }.forEach { image ->
+                        val bitmap = decodedImages[image.id] ?: return@forEach
+                        drawImage(
+                            image = bitmap,
+                            dstOffset = IntOffset((image.x * size.width).toInt(), (image.y * size.height).toInt()),
+                            dstSize = IntSize(
+                                (image.width * size.width).toInt().coerceAtLeast(1),
+                                (image.height * size.height).toInt().coerceAtLeast(1)
+                            )
+                        )
                     }
                     drawStrokeSet(visibleFrameStrokes, visibleLayerIds)
                     if (drawingPoints.size > 1) {
