@@ -177,7 +177,7 @@ internal class ProjectDatabase(context: Context) :
         if (oldVersion < 5) createProjectImagesTable(db)
         if (oldVersion == 5) db.execSQL("ALTER TABLE project_images ADD COLUMN rotation REAL NOT NULL DEFAULT 0")
         if (oldVersion < 7) createAnimatedObjectTables(db)
-        if (oldVersion < 8) db.execSQL("ALTER TABLE project_layers ADD COLUMN is_locked INTEGER NOT NULL DEFAULT 0")
+        if (oldVersion >= 2 && oldVersion < 8) db.execSQL("ALTER TABLE project_layers ADD COLUMN is_locked INTEGER NOT NULL DEFAULT 0")
     }
 
     companion object {
