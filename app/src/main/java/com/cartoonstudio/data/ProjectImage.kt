@@ -10,5 +10,6 @@ data class ProjectImage(
     val y: Float,
     val width: Float,
     val height: Float,
-    val rotation: Float = 0f
+    val rotation: Float = 0f,
+    val animationObjectId: String? = null
 )
