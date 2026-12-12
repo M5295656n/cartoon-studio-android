@@ -1,0 +1,48 @@
+name: Project Guardrails
+
+on:
+  pull_request:
+    branches: [ main ]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  project-rules:
+    name: Check project rules
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Verify project instructions exist
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -s AGENTS.md
+          test -s README.md
+          test -s docs/PROJECT_SPEC.md
+          echo "Project instruction files are present."
+
+      - name: Check for committed signing-key files
+        shell: bash
+        run: |
+          set -euo pipefail
+          if git ls-files | grep -Ei '\.(jks|keystore|p12|pfx)$'; then
+            echo "::error::A signing-key file is tracked by Git. Remove it and rotate the exposed key if it was real."
+            exit 1
+          fi
+          echo "No keystore or certificate container files are tracked."
+
+      - name: Check for private-key material
+        shell: bash
+        run: |
+          set -euo pipefail
+          if git grep -I -n -E -- '-----BEGIN (RSA |EC |OPENSSH )?PRIVATE KEY-----' -- ':!*.md'; then
+            echo "::error::Private-key material detected in tracked source files."
+            exit 1
+          fi
+          echo "No PEM private-key markers found in tracked source files."
