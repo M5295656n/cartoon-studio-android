@@ -164,7 +164,57 @@ fun ProjectEditorScreen(project: StudioProject, repository: ProjectRepository, o
                     }
                 }
             }
-            Spacer(Modifier.height(10.dp))
+            Spacer(Modifier.height(8.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("КАДРЫ", color = Color.LightGray, fontSize = 11.sp)
+                Spacer(Modifier.weight(1f))
+                IconButton(onClick = { isPlaying = !isPlaying }, enabled = frames.size > 1) {
+                    Icon(if (isPlaying) Icons.Default.Stop else Icons.Default.PlayArrow,
+                        if (isPlaying) "Остановить" else "Воспроизвести", tint = Color(0xFFB7AFFF))
+                }
+                IconButton(onClick = {
+                    val frame = currentFrame ?: return@IconButton
+                    scope.launch {
+                        try {
+                            val added = withContext(Dispatchers.IO) { repository.addFrame(project.id, frame.id) }
+                            reload()
+                            frameIndex = frames.indexOfFirst { it.id == added.id }.coerceAtLeast(0)
+                        } catch (e: Exception) { error = e.message ?: "Не удалось дублировать кадр" }
+                    }
+                }, enabled = currentFrame != null && !isPlaying) {
+                    Icon(Icons.Default.ContentCopy, "Дублировать кадр", tint = Color.LightGray)
+                }
+                IconButton(onClick = {
+                    val frame = currentFrame ?: return@IconButton
+                    scope.launch {
+                        try {
+                            withContext(Dispatchers.IO) { repository.deleteFrame(project.id, frame.id) }
+                            reload()
+                        } catch (e: Exception) { error = e.message ?: "Не удалось удалить кадр" }
+                    }
+                }, enabled = frames.size > 1 && !isPlaying) {
+                    Icon(Icons.Default.Delete, "Удалить кадр", tint = Color(0xFFFF8A80))
+                }
+                TextButton(onClick = {
+                    scope.launch {
+                        try {
+                            val added = withContext(Dispatchers.IO) { repository.addFrame(project.id) }
+                            reload()
+                            frameIndex = frames.indexOfFirst { it.id == added.id }.coerceAtLeast(0)
+                        } catch (e: Exception) { error = e.message ?: "Не удалось добавить кадр" }
+                    }
+                }, enabled = !isPlaying) { Icon(Icons.Default.Add, null); Text("Кадр") }
+            }
+            Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                frames.forEachIndexed { index, frame ->
+                    FilterChip(selected = index == frameIndex,
+                        onClick = { isPlaying = false; frameIndex = index },
+                        label = { Text((index + 1).toString()) })
+                }
+            }
+            Text(frames.size.toString() + " кадров · " + project.frameRate + " кадр/с", color = Color.LightGray, fontSize = 10.sp)
+            Spacer(Modifier.height(6.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text("КИСТЬ", color = Color.LightGray, fontSize = 11.sp)
                 Spacer(Modifier.width(10.dp))
