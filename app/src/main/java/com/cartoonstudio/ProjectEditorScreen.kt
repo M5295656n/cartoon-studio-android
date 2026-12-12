@@ -45,7 +45,7 @@ import com.cartoonstudio.data.ProjectLayer
 import com.cartoonstudio.data.ProjectRepository
 import com.cartoonstudio.data.StudioProject
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.delay
+import androidx.compose.runtime.withFrameNanos
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -211,9 +211,22 @@ fun ProjectEditorScreen(project: StudioProject, repository: ProjectRepository, o
     }
     LaunchedEffect(isPlaying, frames.size, frameRate) {
         if (isPlaying && frames.size > 1) {
+            // Advance on Android's display frame clock instead of a free-running
+            // delay timer. This avoids timer drift and reduces uneven frame pacing.
+            val frameIntervalNanos = 1_000_000_000L / frameRate.coerceIn(12, 60)
+            var previousFrameTime = 0L
+            var accumulatedNanos = 0L
             while (true) {
-                delay((1000L / frameRate).coerceAtLeast(1L))
-                frameIndex = (frameIndex + 1) % frames.size
+                val frameTime = withFrameNanos { it }
+                if (previousFrameTime != 0L) {
+                    accumulatedNanos += (frameTime - previousFrameTime).coerceAtLeast(0L)
+                    if (accumulatedNanos >= frameIntervalNanos) {
+                        val steps = ((accumulatedNanos / frameIntervalNanos) % frames.size).toInt()
+                        if (steps > 0) frameIndex = (frameIndex + steps) % frames.size
+                        accumulatedNanos %= frameIntervalNanos
+                    }
+                }
+                previousFrameTime = frameTime
             }
         }
     }
@@ -512,16 +525,16 @@ fun ProjectEditorScreen(project: StudioProject, repository: ProjectRepository, o
                         scope.launch {
                             try {
                                 val last = withContext(Dispatchers.IO) {
-                                    repository.addFramesAfter(project.id, frame.id, 12)
+                                    repository.addFramesAfter(project.id, frame.id, 24)
                                 }
                                 reload()
                                 frameIndex = frames.indexOfFirst { it.id == last.id }.coerceAtLeast(0)
-                                keyframeNotice = "Добавлены 12 промежуточных кадров"
+                                keyframeNotice = "Добавлены 24 промежуточных кадра"
                             } catch (e: Exception) {
                                 error = e.message ?: "Не удалось добавить интервал"
                             }
                         }
-                    }, enabled = !isPlaying) { Text("Интервал +12") }
+                    }, enabled = !isPlaying) { Text("Интервал +24") }
                 }
                 Spacer(Modifier.weight(1f))
                 IconButton(onClick = { onionSkin = !onionSkin }, enabled = !isPlaying) {
