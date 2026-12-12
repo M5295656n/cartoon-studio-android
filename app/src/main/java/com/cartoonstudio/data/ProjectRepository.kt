@@ -416,6 +416,107 @@ class ProjectRepository(context: Context) {
         touchProject(projectId)
     }
 
+    fun copyImageKeyframe(projectId: String, objectId: String, sourceFrameId: String, targetFrameId: String) {
+        require(sourceFrameId != targetFrameId) { "Выбери другой кадр для копирования" }
+        val db = database.writableDatabase
+        db.beginTransaction()
+        try {
+            check(db.rawQuery(
+                "SELECT id FROM animated_objects WHERE id = ? AND project_id = ?",
+                arrayOf(objectId, projectId)
+            ).use { it.moveToFirst() }) { "Анимируемый объект не найден" }
+            check(db.rawQuery(
+                "SELECT id FROM animation_frames WHERE id = ? AND project_id = ?",
+                arrayOf(targetFrameId, projectId)
+            ).use { it.moveToFirst() }) { "Кадр назначения не найден" }
+            val source = db.rawQuery(
+                """SELECT x, y, width, height, rotation
+                   FROM image_keyframes
+                   WHERE animated_object_id = ? AND frame_id = ?""".trimIndent(),
+                arrayOf(objectId, sourceFrameId)
+            ).use { cursor ->
+                check(cursor.moveToFirst()) { "На выбранном кадре нет ключевого кадра" }
+                floatArrayOf(cursor.getFloat(0), cursor.getFloat(1), cursor.getFloat(2),
+                    cursor.getFloat(3), cursor.getFloat(4))
+            }
+            check(db.rawQuery(
+                "SELECT id FROM image_keyframes WHERE animated_object_id = ? AND frame_id = ?",
+                arrayOf(objectId, targetFrameId)
+            ).use { !it.moveToFirst() }) { "На кадре назначения уже есть ключевой кадр" }
+            db.insertOrThrow("image_keyframes", null, ContentValues().apply {
+                put("id", UUID.randomUUID().toString())
+                put("animated_object_id", objectId)
+                put("frame_id", targetFrameId)
+                put("x", source[0]); put("y", source[1])
+                put("width", source[2]); put("height", source[3])
+                put("rotation", source[4])
+                put("created_at", System.currentTimeMillis())
+            })
+            db.setTransactionSuccessful()
+        } finally { db.endTransaction() }
+        touchProject(projectId)
+    }
+
+    fun moveImageKeyframe(projectId: String, objectId: String, sourceFrameId: String, targetFrameId: String) {
+        require(sourceFrameId != targetFrameId) { "Выбери другой кадр для перемещения" }
+        val db = database.writableDatabase
+        db.beginTransaction()
+        try {
+            check(db.rawQuery(
+                "SELECT id FROM animated_objects WHERE id = ? AND project_id = ?",
+                arrayOf(objectId, projectId)
+            ).use { it.moveToFirst() }) { "Анимируемый объект не найден" }
+            check(db.rawQuery(
+                "SELECT id FROM animation_frames WHERE id = ? AND project_id = ?",
+                arrayOf(targetFrameId, projectId)
+            ).use { it.moveToFirst() }) { "Кадр назначения не найден" }
+            val keyCount = db.rawQuery(
+                "SELECT COUNT(*) FROM image_keyframes WHERE animated_object_id = ?",
+                arrayOf(objectId)
+            ).use { it.moveToFirst(); it.getInt(0) }
+            require(keyCount > 1) { "У объекта должен остаться хотя бы один ключевой кадр" }
+            check(db.rawQuery(
+                "SELECT id FROM image_keyframes WHERE animated_object_id = ? AND frame_id = ?",
+                arrayOf(objectId, sourceFrameId)
+            ).use { it.moveToFirst() }) { "На выбранном кадре нет ключевого кадра" }
+            check(db.rawQuery(
+                "SELECT id FROM image_keyframes WHERE animated_object_id = ? AND frame_id = ?",
+                arrayOf(objectId, targetFrameId)
+            ).use { !it.moveToFirst() }) { "На кадре назначения уже есть ключевой кадр" }
+            check(db.update(
+                "image_keyframes",
+                ContentValues().apply { put("frame_id", targetFrameId); put("created_at", System.currentTimeMillis()) },
+                "animated_object_id = ? AND frame_id = ?",
+                arrayOf(objectId, sourceFrameId)
+            ) == 1) { "Не удалось переместить ключевой кадр" }
+            db.setTransactionSuccessful()
+        } finally { db.endTransaction() }
+        touchProject(projectId)
+    }
+
+    fun deleteImageKeyframe(projectId: String, objectId: String, frameId: String) {
+        val db = database.writableDatabase
+        db.beginTransaction()
+        try {
+            check(db.rawQuery(
+                "SELECT id FROM animated_objects WHERE id = ? AND project_id = ?",
+                arrayOf(objectId, projectId)
+            ).use { it.moveToFirst() }) { "Анимируемый объект не найден" }
+            val keyCount = db.rawQuery(
+                "SELECT COUNT(*) FROM image_keyframes WHERE animated_object_id = ?",
+                arrayOf(objectId)
+            ).use { it.moveToFirst(); it.getInt(0) }
+            require(keyCount > 1) { "Нельзя удалить последний ключевой кадр объекта" }
+            check(db.delete(
+                "image_keyframes",
+                "animated_object_id = ? AND frame_id = ?",
+                arrayOf(objectId, frameId)
+            ) == 1) { "На выбранном кадре нет ключевого кадра" }
+            db.setTransactionSuccessful()
+        } finally { db.endTransaction() }
+        touchProject(projectId)
+    }
+
     private fun keyframeValues(objectId: String, frameId: String, image: ProjectImage) =
         ContentValues().apply {
             put("id", UUID.randomUUID().toString())
