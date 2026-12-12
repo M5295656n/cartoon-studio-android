@@ -7,6 +7,7 @@ import androidx.activity.compose.setContent
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import com.cartoonstudio.data.FrameFormat
@@ -30,7 +31,7 @@ fun CartoonStudioApp() {
     val repository = remember { ProjectRepository(context) }
     val scope = rememberCoroutineScope()
     var projects by remember { mutableStateOf<List<StudioProject>>(emptyList()) }
-    var selectedProject by remember { mutableStateOf<StudioProject?>(null) }
+    var selectedProjectId by rememberSaveable { mutableStateOf<String?>(null) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
 
     suspend fun reloadProjects() {
@@ -55,9 +56,9 @@ fun CartoonStudioApp() {
         onSurfaceVariant = Color(0xFFE0E3EF),
         outline = Color(0xFF697386)
     )) {
-        val opened = selectedProject
-        BackHandler(enabled = opened != null) {
-            selectedProject = null
+        val opened = projects.firstOrNull { it.id == selectedProjectId }
+        BackHandler(enabled = selectedProjectId != null) {
+            selectedProjectId = null
         }
         if (opened == null) {
             ProjectsScreen(
@@ -74,8 +75,9 @@ fun CartoonStudioApp() {
                 onOpen = { project ->
                     scope.launch {
                         try {
-                            selectedProject = withContext(Dispatchers.IO) { repository.markOpened(project.id) }
+                            val openedProject = withContext(Dispatchers.IO) { repository.markOpened(project.id) }
                             reloadProjects()
+                            selectedProjectId = openedProject.id
                         } catch (error: Exception) { errorMessage = error.message ?: "Не удалось открыть проект" }
                     }
                 },
@@ -107,7 +109,7 @@ fun CartoonStudioApp() {
                 onErrorDismiss = { errorMessage = null }
             )
         } else {
-            ProjectEditorScreen(project = opened, repository = repository, onBack = { selectedProject = null })
+            ProjectEditorScreen(project = opened, repository = repository, onBack = { selectedProjectId = null })
         }
     }
 }
