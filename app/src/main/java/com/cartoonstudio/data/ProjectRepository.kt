@@ -162,6 +162,58 @@ class ProjectRepository(context: Context) {
         return frame
     }
 
+    fun addFramesAfter(projectId: String, frameId: String, count: Int): AnimationFrame {
+        require(count in 1..120) { "Можно добавить от 1 до 120 кадров за раз" }
+        val db = database.writableDatabase
+        val frames = getFrames(projectId).toMutableList()
+        val insertAt = frames.indexOfFirst { it.id == frameId }
+        require(insertAt >= 0) { "Кадр не найден" }
+        val inserted = (1..count).map { offset ->
+            AnimationFrame(
+                id = UUID.randomUUID().toString(),
+                projectId = projectId,
+                name = "Кадр ${frames.size + offset}",
+                position = insertAt + offset
+            )
+        }
+        val ordered = frames.toMutableList().apply { addAll(insertAt + 1, inserted) }
+        db.beginTransaction()
+        try {
+            db.execSQL("UPDATE animation_frames SET position = -position - 1 WHERE project_id = ?", arrayOf(projectId))
+            ordered.forEachIndexed { index, frame ->
+                if (frame.id in inserted.map { it.id }) {
+                    db.insertOrThrow("animation_frames", null, frame.copy(position = index).toValues())
+                } else {
+                    check(db.update(
+                        "animation_frames",
+                        ContentValues().apply { put("position", index) },
+                        "id = ? AND project_id = ?",
+                        arrayOf(frame.id, projectId)
+                    ) == 1) { "Не удалось изменить порядок кадров" }
+                }
+            }
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
+        }
+        touchProject(projectId)
+        return inserted.last().copy(position = insertAt + count)
+    }
+
+    fun getKeyframeFrameIds(projectId: String): Set<String> {
+        val result = linkedSetOf<String>()
+        database.readableDatabase.rawQuery(
+            """SELECT DISTINCT k.frame_id
+               FROM image_keyframes k
+               INNER JOIN animated_objects a ON a.id = k.animated_object_id
+               WHERE a.project_id = ?""".trimIndent(),
+            arrayOf(projectId)
+        ).use { cursor ->
+            while (cursor.moveToNext()) result += cursor.getString(0)
+        }
+        return result
+    }
+
     fun deleteFrame(projectId: String, frameId: String) {
         val frames = getFrames(projectId)
         require(frames.size > 1) { "В мультфильме должен остаться хотя бы один кадр" }
