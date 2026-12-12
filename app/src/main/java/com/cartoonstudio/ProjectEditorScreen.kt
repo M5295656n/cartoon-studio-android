@@ -114,22 +114,24 @@ fun ProjectEditorScreen(project: StudioProject, repository: ProjectRepository, o
                         .background(Color.White, RoundedCornerShape(3.dp))
                         .border(1.dp, Color(0xFF596174), RoundedCornerShape(3.dp))
                         .onSizeChanged { canvasSize = it }
-                        .pointerInput(selectedLayerId, brushColor, canvasSize) {
+                        .pointerInput(currentFrame?.id, selectedLayerId, brushColor, canvasSize, isPlaying) {
+                            if (!isPlaying) {
                             detectDragGestures(
                                 onDragStart = { start -> drawingPoints = listOf(start) },
                                 onDrag = { change, _ -> drawingPoints = drawingPoints + change.position; change.consume() },
                                 onDragEnd = {
                                     val layerId = selectedLayerId
+                                    val frameId = currentFrame?.id
                                     val size = canvasSize
-                                    if (layerId != null && size.width > 0 && size.height > 0 && drawingPoints.size > 1) {
+                                    if (layerId != null && frameId != null && size.width > 0 && size.height > 0 && drawingPoints.size > 1) {
                                         val normalized = drawingPoints.map {
                                             NormalizedPoint((it.x / size.width).coerceIn(0f, 1f), (it.y / size.height).coerceIn(0f, 1f))
                                         }
                                         val colorValue = brushColor.value.toLong()
                                         scope.launch {
                                             try {
-                                                withContext(Dispatchers.IO) { repository.addStroke(project.id, layerId, normalized, colorValue, 0.006f) }
-                                                strokes = withContext(Dispatchers.IO) { repository.getStrokes(project.id) }
+                                                withContext(Dispatchers.IO) { repository.addStroke(project.id, layerId, frameId, normalized, colorValue, 0.006f) }
+                                                strokes = withContext(Dispatchers.IO) { repository.getStrokes(project.id, frameId) }
                                             } catch (e: Exception) { error = e.message ?: "Не удалось сохранить рисунок" }
                                         }
                                     }
@@ -137,6 +139,7 @@ fun ProjectEditorScreen(project: StudioProject, repository: ProjectRepository, o
                                 },
                                 onDragCancel = { drawingPoints = emptyList() }
                             )
+                            }
                         }
                 ) {
                     val visibleIds = layers.filter { it.visible }.map { it.id }.toSet()
