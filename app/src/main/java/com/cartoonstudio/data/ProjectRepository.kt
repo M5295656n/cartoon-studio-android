@@ -80,7 +80,8 @@ class ProjectRepository(context: Context) {
                 c.getString(c.getColumnIndexOrThrow("id")), projectId,
                 c.getString(c.getColumnIndexOrThrow("name")),
                 c.getInt(c.getColumnIndexOrThrow("position")),
-                c.getInt(c.getColumnIndexOrThrow("is_visible")) == 1
+                c.getInt(c.getColumnIndexOrThrow("is_visible")) == 1,
+                c.getInt(c.getColumnIndexOrThrow("is_locked")) == 1
             )
         }
         return result
@@ -104,6 +105,37 @@ class ProjectRepository(context: Context) {
     fun setLayerVisibility(layerId: String, visible: Boolean) {
         val values = ContentValues().apply { put("is_visible", if (visible) 1 else 0) }
         check(database.writableDatabase.update("project_layers", values, "id = ?", arrayOf(layerId)) == 1) { "Слой не найден" }
+    }
+
+    fun setLayerLocked(layerId: String, locked: Boolean) {
+        val values = ContentValues().apply { put("is_locked", if (locked) 1 else 0) }
+        check(database.writableDatabase.update("project_layers", values, "id = ?", arrayOf(layerId)) == 1) { "Слой не найден" }
+    }
+
+    fun moveLayer(projectId: String, layerId: String, direction: Int) {
+        require(direction == -1 || direction == 1)
+        val layers = getLayers(projectId).toMutableList()
+        val from = layers.indexOfFirst { it.id == layerId }
+        if (from < 0) error("Слой не найден")
+        val to = from + direction
+        if (to !in layers.indices) return
+        val moved = layers.removeAt(from)
+        layers.add(to, moved)
+        val db = database.writableDatabase
+        db.beginTransaction()
+        try {
+            db.execSQL("UPDATE project_layers SET position = -position - 1 WHERE project_id = ?", arrayOf(projectId))
+            layers.forEachIndexed { index, layer ->
+                check(db.update(
+                    "project_layers",
+                    ContentValues().apply { put("position", index) },
+                    "id = ? AND project_id = ?",
+                    arrayOf(layer.id, projectId)
+                ) == 1) { "Не удалось изменить порядок слоёв" }
+            }
+            db.setTransactionSuccessful()
+        } finally { db.endTransaction() }
+        touchProject(projectId)
     }
 
     fun deleteLayer(layerId: String, projectId: String) {
@@ -550,7 +582,7 @@ class ProjectRepository(context: Context) {
 
     private fun ProjectLayer.toValues() = ContentValues().apply {
         put("id", id); put("project_id", projectId); put("name", name); put("position", position)
-        put("is_visible", if (visible) 1 else 0); put("created_at", System.currentTimeMillis())
+        put("is_visible", if (visible) 1 else 0); put("is_locked", if (locked) 1 else 0); put("created_at", System.currentTimeMillis())
     }
 
     private fun StudioProject.toValues() = ContentValues().apply {
