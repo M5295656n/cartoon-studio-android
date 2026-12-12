@@ -3,30 +3,26 @@ package com.cartoonstudio.data
 import android.content.ContentValues
 import android.content.Context
 import android.database.sqlite.SQLiteConstraintException
+import java.util.UUID
 
 class ProjectRepository(context: Context) {
     private val database = ProjectDatabase(context.applicationContext)
 
     fun getAll(): List<StudioProject> {
         val result = mutableListOf<StudioProject>()
-        val cursor = database.readableDatabase.query(
-            "projects", null, null, null, null, null, "updated_at DESC"
-        )
-        cursor.use {
-            while (it.moveToNext()) {
+        val cursor = database.readableDatabase.query("projects", null, null, null, null, null, "updated_at DESC")
+        cursor.use { c ->
+            while (c.moveToNext()) {
+                val formatName = c.getString(c.getColumnIndexOrThrow("frame_format"))
                 result += StudioProject(
-                    id = it.getString(it.getColumnIndexOrThrow("id")),
-                    name = it.getString(it.getColumnIndexOrThrow("name")),
-                    mode = ProjectMode.fromStored(it.getString(it.getColumnIndexOrThrow("mode"))),
-                    format = FrameFormat.entries.firstOrNull {
-                        format -> format.name == cursor.getString(cursor.getColumnIndexOrThrow("frame_format"))
-                    } ?: FrameFormat.LANDSCAPE,
-                    frameRate = it.getInt(it.getColumnIndexOrThrow("frame_rate")),
-                    createdAt = it.getLong(it.getColumnIndexOrThrow("created_at")),
-                    updatedAt = it.getLong(it.getColumnIndexOrThrow("updated_at")),
-                    lastOpenedAt = it.getColumnIndexOrThrow("last_opened_at").let { index ->
-                        if (it.isNull(index)) null else it.getLong(index)
-                    }
+                    id = c.getString(c.getColumnIndexOrThrow("id")),
+                    name = c.getString(c.getColumnIndexOrThrow("name")),
+                    mode = ProjectMode.fromStored(c.getString(c.getColumnIndexOrThrow("mode"))),
+                    format = FrameFormat.entries.firstOrNull { it.name == formatName } ?: FrameFormat.LANDSCAPE,
+                    frameRate = c.getInt(c.getColumnIndexOrThrow("frame_rate")),
+                    createdAt = c.getLong(c.getColumnIndexOrThrow("created_at")),
+                    updatedAt = c.getLong(c.getColumnIndexOrThrow("updated_at")),
+                    lastOpenedAt = c.getColumnIndexOrThrow("last_opened_at").let { if (c.isNull(it)) null else c.getLong(it) }
                 )
             }
         }
@@ -35,7 +31,14 @@ class ProjectRepository(context: Context) {
 
     fun create(project: StudioProject) {
         try {
-            database.writableDatabase.insertOrThrow("projects", null, project.toValues())
+            val db = database.writableDatabase
+            db.beginTransaction()
+            try {
+                db.insertOrThrow("projects", null, project.toValues())
+                val layer = ProjectLayer(UUID.randomUUID().toString(), project.id, "Слой 1", 0, true)
+                db.insertOrThrow("project_layers", null, layer.toValues())
+                db.setTransactionSuccessful()
+            } finally { db.endTransaction() }
         } catch (error: SQLiteConstraintException) {
             throw IllegalStateException("Проект с таким идентификатором уже существует", error)
         }
@@ -44,57 +47,122 @@ class ProjectRepository(context: Context) {
     fun rename(id: String, newName: String) {
         val cleanName = newName.trim()
         require(cleanName.isNotEmpty()) { "Название проекта не может быть пустым" }
-        val values = ContentValues().apply {
-            put("name", cleanName)
-            put("updated_at", System.currentTimeMillis())
-        }
-        check(database.writableDatabase.update("projects", values, "id = ?", arrayOf(id)) == 1) {
-            "Проект не найден"
-        }
+        val values = ContentValues().apply { put("name", cleanName); put("updated_at", System.currentTimeMillis()) }
+        check(database.writableDatabase.update("projects", values, "id = ?", arrayOf(id)) == 1) { "Проект не найден" }
     }
 
     fun duplicate(id: String): StudioProject {
         val source = getById(id) ?: error("Проект не найден")
-        val copy = source.copy(
-            id = java.util.UUID.randomUUID().toString(),
-            name = "${source.name} — копия",
-            createdAt = System.currentTimeMillis(),
-            updatedAt = System.currentTimeMillis(),
-            lastOpenedAt = null
-        )
+        val copy = source.copy(id = UUID.randomUUID().toString(), name = "${source.name} — копия",
+            createdAt = System.currentTimeMillis(), updatedAt = System.currentTimeMillis(), lastOpenedAt = null)
         create(copy)
         return copy
     }
 
     fun delete(id: String) {
-        check(database.writableDatabase.delete("projects", "id = ?", arrayOf(id)) == 1) {
-            "Проект не найден"
-        }
+        check(database.writableDatabase.delete("projects", "id = ?", arrayOf(id)) == 1) { "Проект не найден" }
     }
 
     fun markOpened(id: String): StudioProject {
         val now = System.currentTimeMillis()
-        val values = ContentValues().apply {
-            put("last_opened_at", now)
-            put("updated_at", now)
-        }
-        check(database.writableDatabase.update("projects", values, "id = ?", arrayOf(id)) == 1) {
-            "Проект не найден"
-        }
+        val values = ContentValues().apply { put("last_opened_at", now); put("updated_at", now) }
+        check(database.writableDatabase.update("projects", values, "id = ?", arrayOf(id)) == 1) { "Проект не найден" }
         return getById(id) ?: error("Не удалось открыть проект")
     }
 
-    private fun getById(id: String): StudioProject? =
-        getAll().firstOrNull { it.id == id }
+    fun getLayers(projectId: String): List<ProjectLayer> {
+        val result = mutableListOf<ProjectLayer>()
+        val cursor = database.readableDatabase.query("project_layers", null, "project_id = ?", arrayOf(projectId), null, null, "position ASC")
+        cursor.use { c ->
+            while (c.moveToNext()) result += ProjectLayer(
+                c.getString(c.getColumnIndexOrThrow("id")), projectId,
+                c.getString(c.getColumnIndexOrThrow("name")),
+                c.getInt(c.getColumnIndexOrThrow("position")),
+                c.getInt(c.getColumnIndexOrThrow("is_visible")) == 1
+            )
+        }
+        return result
+    }
+
+    fun addLayer(projectId: String): ProjectLayer {
+        val layers = getLayers(projectId)
+        val layer = ProjectLayer(UUID.randomUUID().toString(), projectId, "Слой ${layers.size + 1}", layers.size, true)
+        database.writableDatabase.insertOrThrow("project_layers", null, layer.toValues())
+        touchProject(projectId)
+        return layer
+    }
+
+    fun renameLayer(layerId: String, name: String) {
+        val clean = name.trim()
+        require(clean.isNotEmpty()) { "Название слоя не может быть пустым" }
+        val values = ContentValues().apply { put("name", clean) }
+        check(database.writableDatabase.update("project_layers", values, "id = ?", arrayOf(layerId)) == 1) { "Слой не найден" }
+    }
+
+    fun setLayerVisibility(layerId: String, visible: Boolean) {
+        val values = ContentValues().apply { put("is_visible", if (visible) 1 else 0) }
+        check(database.writableDatabase.update("project_layers", values, "id = ?", arrayOf(layerId)) == 1) { "Слой не найден" }
+    }
+
+    fun deleteLayer(layerId: String, projectId: String) {
+        require(getLayers(projectId).size > 1) { "В проекте должен остаться хотя бы один слой" }
+        check(database.writableDatabase.delete("project_layers", "id = ?", arrayOf(layerId)) == 1) { "Слой не найден" }
+        val db = database.writableDatabase
+        getLayers(projectId).forEachIndexed { index, layer ->
+            db.update("project_layers", ContentValues().apply { put("position", index) }, "id = ?", arrayOf(layer.id))
+        }
+        touchProject(projectId)
+    }
+
+    fun getStrokes(projectId: String): List<CanvasStroke> {
+        val result = mutableListOf<CanvasStroke>()
+        val cursor = database.readableDatabase.query("canvas_strokes", null, "project_id = ?", arrayOf(projectId), null, null, "created_at ASC")
+        cursor.use { c ->
+            while (c.moveToNext()) {
+                val encoded = c.getString(c.getColumnIndexOrThrow("points"))
+                val points = encoded.split(";").mapNotNull { pair ->
+                    val parts = pair.split(",")
+                    if (parts.size != 2) null else parts[0].toFloatOrNull()?.let { x ->
+                        parts[1].toFloatOrNull()?.let { y -> NormalizedPoint(x, y) }
+                    }
+                }
+                result += CanvasStroke(
+                    c.getString(c.getColumnIndexOrThrow("id")),
+                    c.getString(c.getColumnIndexOrThrow("layer_id")),
+                    points,
+                    c.getLong(c.getColumnIndexOrThrow("color")),
+                    c.getFloat(c.getColumnIndexOrThrow("stroke_width"))
+                )
+            }
+        }
+        return result
+    }
+
+    fun addStroke(projectId: String, layerId: String, points: List<NormalizedPoint>, color: Long, width: Float) {
+        if (points.size < 2) return
+        val encoded = points.joinToString(";") { "${it.x},${it.y}" }
+        val values = ContentValues().apply {
+            put("id", UUID.randomUUID().toString()); put("project_id", projectId); put("layer_id", layerId)
+            put("points", encoded); put("color", color); put("stroke_width", width); put("created_at", System.currentTimeMillis())
+        }
+        database.writableDatabase.insertOrThrow("canvas_strokes", null, values)
+        touchProject(projectId)
+    }
+
+    private fun touchProject(id: String) {
+        database.writableDatabase.update("projects", ContentValues().apply { put("updated_at", System.currentTimeMillis()) }, "id = ?", arrayOf(id))
+    }
+
+    private fun getById(id: String): StudioProject? = getAll().firstOrNull { it.id == id }
+
+    private fun ProjectLayer.toValues() = ContentValues().apply {
+        put("id", id); put("project_id", projectId); put("name", name); put("position", position)
+        put("is_visible", if (visible) 1 else 0); put("created_at", System.currentTimeMillis())
+    }
 
     private fun StudioProject.toValues() = ContentValues().apply {
-        put("id", id)
-        put("name", name)
-        put("mode", mode.name)
-        put("frame_format", format.name)
-        put("frame_rate", frameRate)
-        put("created_at", createdAt)
-        put("updated_at", updatedAt)
+        put("id", id); put("name", name); put("mode", mode.name); put("frame_format", format.name)
+        put("frame_rate", frameRate); put("created_at", createdAt); put("updated_at", updatedAt)
         if (lastOpenedAt == null) putNull("last_opened_at") else put("last_opened_at", lastOpenedAt)
     }
 
