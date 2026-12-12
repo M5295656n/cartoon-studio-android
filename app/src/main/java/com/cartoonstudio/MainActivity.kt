@@ -43,8 +43,16 @@ fun CartoonStudioApp() {
 
     MaterialTheme(colorScheme = darkColorScheme(
         primary = Color(0xFF8B7CFF),
+        onPrimary = Color.White,
+        secondary = Color(0xFFB7AFFF),
+        onSecondary = Color(0xFF10131B),
         background = Color(0xFF10131B),
-        surface = Color(0xFF1B2130)
+        onBackground = Color(0xFFF4F5FA),
+        surface = Color(0xFF1B2130),
+        onSurface = Color(0xFFF4F5FA),
+        surfaceVariant = Color(0xFF293143),
+        onSurfaceVariant = Color(0xFFE0E3EF),
+        outline = Color(0xFF697386)
     )) {
         val opened = selectedProject
         if (opened == null) {

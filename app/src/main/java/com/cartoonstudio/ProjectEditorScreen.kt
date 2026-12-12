@@ -94,7 +94,10 @@ fun ProjectEditorScreen(project: StudioProject, repository: ProjectRepository, o
     LaunchedEffect(project.id) {
         try { reload() } catch (e: Exception) { error = e.message ?: "Не удалось загрузить холст" }
     }
-    LaunchedEffect(currentFrame?.id) {
+    LaunchedEffect(currentFrame?.id, isPlaying) {
+        // During playback, use the already loaded frame cache. Reading SQLite for
+        // every displayed frame can overwhelm the UI thread at 24–60 FPS.
+        if (isPlaying) return@LaunchedEffect
         val frameId = currentFrame?.id ?: return@LaunchedEffect
         try { strokes = withContext(Dispatchers.IO) { repository.getStrokes(project.id, frameId) } }
         catch (e: Exception) { error = e.message ?: "Не удалось загрузить кадр" }
@@ -111,6 +114,9 @@ fun ProjectEditorScreen(project: StudioProject, repository: ProjectRepository, o
     val visibleLayerIds = layers.filter { it.visible }.map { it.id }.toSet()
     val previousStrokes = frames.getOrNull(frameIndex - 1)?.let { framePreviews[it.id] }.orEmpty()
     val nextStrokes = frames.getOrNull(frameIndex + 1)?.let { framePreviews[it.id] }.orEmpty()
+    // Playback renders from the in-memory cache; manual frame selection uses
+    // the freshly loaded current-frame list.
+    val visibleFrameStrokes = if (isPlaying) currentFrame?.let { framePreviews[it.id] }.orEmpty() else strokes
 
     Scaffold(
         containerColor = EditorBackground,
@@ -181,7 +187,7 @@ fun ProjectEditorScreen(project: StudioProject, repository: ProjectRepository, o
                         drawStrokeSet(previousStrokes, visibleLayerIds, Color(0xFFE53935), 0.22f)
                         drawStrokeSet(nextStrokes, visibleLayerIds, Color(0xFF1565C0), 0.16f)
                     }
-                    drawStrokeSet(strokes, visibleLayerIds)
+                    drawStrokeSet(visibleFrameStrokes, visibleLayerIds)
                     if (drawingPoints.size > 1) {
                         val path = Path()
                         drawingPoints.forEachIndexed { index, point ->
