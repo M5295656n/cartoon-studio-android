@@ -226,6 +226,7 @@ fun ProjectEditorScreen(project: StudioProject, repository: ProjectRepository, o
         scope.launch {
             try {
                 withContext(Dispatchers.IO) { repository.updateImageTransform(project.id, updated) }
+                if (updated.animationObjectId != null) reload()
             } catch (e: Exception) {
                 error = e.message ?: "Не удалось сохранить положение объекта"
                 try {
@@ -346,8 +347,12 @@ fun ProjectEditorScreen(project: StudioProject, repository: ProjectRepository, o
                                             val image = if (frameId != null && id != null) imagePreviews[frameId].orEmpty().firstOrNull { it.id == id } else null
                                             if (moved && image != null) {
                                                 scope.launch {
-                                                    try { withContext(Dispatchers.IO) { repository.updateImageTransform(project.id, image) } }
-                                                    catch (e: Exception) { error = e.message ?: "Не удалось сохранить перемещение" }
+                                                    try {
+                                                        withContext(Dispatchers.IO) { repository.updateImageTransform(project.id, image) }
+                                                        if (image.animationObjectId != null) reload()
+                                                    } catch (e: Exception) {
+                                                        error = e.message ?: "Не удалось сохранить перемещение"
+                                                    }
                                                 }
                                             }
                                             activeImageId = null
@@ -431,6 +436,34 @@ fun ProjectEditorScreen(project: StudioProject, repository: ProjectRepository, o
                     horizontalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
                     Text("ОБЪЕКТ", color = Color.LightGray, fontSize = 10.sp)
+                    if (selectedImage.animationObjectId == null) {
+                        TextButton(onClick = {
+                            val frameId = currentFrame?.id ?: return@TextButton
+                            val image = selectedImage
+                            scope.launch {
+                                try {
+                                    val animated = withContext(Dispatchers.IO) {
+                                        repository.createAnimatedObject(project.id, image.id, frameId)
+                                    }
+                                    reload()
+                                    selectedImageId = animated.id
+                                } catch (e: Exception) {
+                                    error = e.message ?: "Не удалось включить анимацию объекта"
+                                }
+                            }
+                        }) { Text("Анимировать") }
+                    } else {
+                        TextButton(onClick = {
+                            val image = selectedImage
+                            scope.launch {
+                                try {
+                                    withContext(Dispatchers.IO) { repository.setImageKeyframe(project.id, image) }
+                                } catch (e: Exception) {
+                                    error = e.message ?: "Не удалось сохранить ключевой кадр"
+                                }
+                            }
+                        }) { Text("Ключ") }
+                    }
                     Spacer(Modifier.weight(1f))
                     TextButton(onClick = { changeSelectedImage { ProjectImageTransform.scale(it, 0.9f) } }) { Text("− Размер") }
                     TextButton(onClick = { changeSelectedImage { ProjectImageTransform.scale(it, 1.1f) } }) { Text("+ Размер") }
@@ -446,7 +479,11 @@ fun ProjectEditorScreen(project: StudioProject, repository: ProjectRepository, o
                         if (frameId != null) scope.launch {
                             try {
                                 withContext(Dispatchers.IO) { repository.deleteImage(project.id, image.id) }
-                                imagePreviews = imagePreviews + (frameId to imagePreviews[frameId].orEmpty().filterNot { it.id == image.id })
+                                imagePreviews = if (image.animationObjectId != null) {
+                                    imagePreviews.mapValues { (_, images) -> images.filterNot { it.id == image.id } }
+                                } else {
+                                    imagePreviews + (frameId to imagePreviews[frameId].orEmpty().filterNot { it.id == image.id })
+                                }
                                 selectedImageId = null
                             } catch (e: Exception) { error = e.message ?: "Не удалось удалить объект" }
                         }
