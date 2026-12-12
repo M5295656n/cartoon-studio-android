@@ -149,9 +149,9 @@ class ProjectRepository(context: Context) {
                 )
                 db.execSQL(
                     """INSERT INTO project_images
-                        (id, project_id, layer_id, frame_id, file_path, x, y, width, height, created_at)
+                        (id, project_id, layer_id, frame_id, file_path, x, y, width, height, rotation, created_at)
                         SELECT lower(hex(randomblob(16))), project_id, layer_id, ?, file_path,
-                               x, y, width, height, ?
+                               x, y, width, height, rotation, ?
                         FROM project_images WHERE frame_id = ?""".trimIndent(),
                     arrayOf(frame.id, System.currentTimeMillis(), copyFromFrameId)
                 )
@@ -257,10 +257,32 @@ class ProjectRepository(context: Context) {
                 c.getFloat(c.getColumnIndexOrThrow("x")),
                 c.getFloat(c.getColumnIndexOrThrow("y")),
                 c.getFloat(c.getColumnIndexOrThrow("width")),
-                c.getFloat(c.getColumnIndexOrThrow("height"))
+                c.getFloat(c.getColumnIndexOrThrow("height")),
+                c.getFloat(c.getColumnIndexOrThrow("rotation"))
             )
         }
         return result
+    }
+
+    fun updateImageTransform(projectId: String, image: ProjectImage) {
+        require(image.projectId == projectId) { "Изображение относится к другому проекту" }
+        require(
+            image.x.isFinite() && image.y.isFinite() &&
+                image.width.isFinite() && image.height.isFinite() &&
+                image.rotation.isFinite() &&
+                image.width in 0.02f..1f && image.height in 0.02f..1f &&
+                image.x >= 0f && image.y >= 0f &&
+                image.x + image.width <= 1.0001f && image.y + image.height <= 1.0001f
+        ) { "Неверное положение или размер изображения" }
+        val values = ContentValues().apply {
+            put("x", image.x); put("y", image.y)
+            put("width", image.width); put("height", image.height)
+            put("rotation", image.rotation)
+        }
+        check(database.writableDatabase.update(
+            "project_images", values, "id = ? AND project_id = ?", arrayOf(image.id, projectId)
+        ) == 1) { "Изображение не найдено" }
+        touchProject(projectId)
     }
 
     fun deleteImage(projectId: String, imageId: String) {

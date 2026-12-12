@@ -9,5 +9,6 @@ data class ProjectImage(
     val x: Float,
     val y: Float,
     val width: Float,
-    val height: Float
+    val height: Float,
+    val rotation: Float = 0f
 )
