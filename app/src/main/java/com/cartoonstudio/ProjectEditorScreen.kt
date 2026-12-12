@@ -123,6 +123,8 @@ fun ProjectEditorScreen(project: StudioProject, repository: ProjectRepository, o
     var error by remember { mutableStateOf<String?>(null) }
     var renameLayer by remember { mutableStateOf<ProjectLayer?>(null) }
     var renameValue by remember { mutableStateOf("") }
+    var keyframeDialogAction by remember { mutableStateOf<String?>(null) }
+    var confirmDeleteKeyframe by remember { mutableStateOf(false) }
     val imagePicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
         if (uri != null) {
             val layerId = selectedLayerId
@@ -205,7 +207,7 @@ fun ProjectEditorScreen(project: StudioProject, repository: ProjectRepository, o
     LaunchedEffect(project.id) {
         try { reload() } catch (e: Exception) { error = e.message ?: "Не удалось загрузить холст" }
     }
-    LaunchedEffect(currentFrame?.id) { redoStrokes = emptyList(); selectedImageId = null }
+    LaunchedEffect(currentFrame?.id) { redoStrokes = emptyList() }
     LaunchedEffect(currentFrame?.id, isPlaying) {
         // During playback, use the already loaded frame cache. Reading SQLite for
         // every displayed frame can overwhelm the UI thread at 24–60 FPS.
@@ -241,6 +243,8 @@ fun ProjectEditorScreen(project: StudioProject, repository: ProjectRepository, o
     val unlockedLayerIds = layers.filter { it.visible && !it.locked }.map { it.id }.toSet()
     val selectedLayer = layers.firstOrNull { it.id == selectedLayerId }
     val selectedImage = imagePreviews[currentFrame?.id].orEmpty().firstOrNull { it.id == selectedImageId && it.layerId in visibleLayerIds && it.layerId in unlockedLayerIds }
+    val selectedObjectTrack = selectedImage?.animationObjectId?.let { id -> objectTracks.firstOrNull { it.id == id } }
+    val selectedFrameHasKeyframe = currentFrame?.position?.let { it in selectedObjectTrack?.keyframePositions.orEmpty() } == true
 
     fun changeSelectedImage(transform: (ProjectImage) -> ProjectImage) {
         val frameId = currentFrame?.id ?: return
@@ -518,6 +522,19 @@ fun ProjectEditorScreen(project: StudioProject, repository: ProjectRepository, o
                                 }
                             }
                         }) { Text("Сохранить ключ") }
+                        if (selectedFrameHasKeyframe) {
+                            TextButton(onClick = { keyframeDialogAction = "copy" }, enabled = !isPlaying) {
+                                Text("Копировать")
+                            }
+                            TextButton(
+                                onClick = { keyframeDialogAction = "move" },
+                                enabled = !isPlaying && (selectedObjectTrack?.keyframePositions?.size ?: 0) > 1
+                            ) { Text("Перенести") }
+                            TextButton(
+                                onClick = { confirmDeleteKeyframe = true },
+                                enabled = !isPlaying && (selectedObjectTrack?.keyframePositions?.size ?: 0) > 1
+                            ) { Text("Удалить ключ", color = Color(0xFFFF8A80)) }
+                        }
                     }
                     if (keyframeNotice != null) Text(keyframeNotice!!, color = Color(0xFFB7AFFF), fontSize = 10.sp, maxLines = 1)
                     Spacer(Modifier.weight(1f))
@@ -881,6 +898,85 @@ fun ProjectEditorScreen(project: StudioProject, repository: ProjectRepository, o
                 }
             }
         }
+    }
+
+    keyframeDialogAction?.let { action ->
+        val objectId = selectedImage?.animationObjectId
+        val sourceFrameId = currentFrame?.id
+        AlertDialog(
+            onDismissRequest = { keyframeDialogAction = null },
+            title = { Text(if (action == "copy") "Копировать ключевой кадр" else "Переместить ключевой кадр") },
+            text = {
+                Column(
+                    Modifier.heightIn(max = 300.dp).verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                ) {
+                    Text("Выбери кадр назначения:", color = Color.LightGray, fontSize = 12.sp)
+                    frames.filter { it.id != sourceFrameId }.forEach { target ->
+                        val alreadyHasKey = target.position in selectedObjectTrack?.keyframePositions.orEmpty()
+                        TextButton(
+                            onClick = {
+                                if (objectId == null || sourceFrameId == null) return@TextButton
+                                scope.launch {
+                                    try {
+                                        withContext(Dispatchers.IO) {
+                                            if (action == "copy") {
+                                                repository.copyImageKeyframe(project.id, objectId, sourceFrameId, target.id)
+                                            } else {
+                                                repository.moveImageKeyframe(project.id, objectId, sourceFrameId, target.id)
+                                            }
+                                        }
+                                        reload()
+                                        if (action == "move") frameIndex = frames.indexOfFirst { it.id == target.id }.coerceAtLeast(0)
+                                        keyframeNotice = if (action == "copy") "Ключ скопирован в кадр ${target.position + 1}"
+                                            else "Ключ перемещён в кадр ${target.position + 1}"
+                                        keyframeDialogAction = null
+                                    } catch (e: Exception) {
+                                        keyframeDialogAction = null
+                                        error = e.message ?: "Не удалось изменить ключевой кадр"
+                                    }
+                                }
+                            },
+                            enabled = !alreadyHasKey && !isPlaying,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(
+                                "Кадр ${target.position + 1}${if (alreadyHasKey) " · ключ уже есть" else ""}",
+                                color = if (alreadyHasKey) Color.Gray else Color.White
+                            )
+                        }
+                    }
+                }
+            },
+            confirmButton = { TextButton(onClick = { keyframeDialogAction = null }) { Text("Закрыть") } }
+        )
+    }
+
+    if (confirmDeleteKeyframe) {
+        AlertDialog(
+            onDismissRequest = { confirmDeleteKeyframe = false },
+            title = { Text("Удалить ключевой кадр?") },
+            text = { Text("Будет удалена только сохранённая поза объекта на текущем кадре. Сам объект и остальные ключи останутся.") },
+            confirmButton = {
+                TextButton(onClick = {
+                    val objectId = selectedImage?.animationObjectId
+                    val frameId = currentFrame?.id
+                    confirmDeleteKeyframe = false
+                    if (objectId != null && frameId != null) scope.launch {
+                        try {
+                            withContext(Dispatchers.IO) {
+                                repository.deleteImageKeyframe(project.id, objectId, frameId)
+                            }
+                            reload()
+                            keyframeNotice = "Ключевой кадр удалён"
+                        } catch (e: Exception) {
+                            error = e.message ?: "Не удалось удалить ключевой кадр"
+                        }
+                    }
+                }) { Text("Удалить", color = Color(0xFFFF8A80)) }
+            },
+            dismissButton = { TextButton(onClick = { confirmDeleteKeyframe = false }) { Text("Отмена") } }
+        )
     }
 
     renameLayer?.let { layer ->
