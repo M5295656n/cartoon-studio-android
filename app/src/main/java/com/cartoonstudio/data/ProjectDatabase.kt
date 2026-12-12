@@ -62,11 +62,21 @@ internal class ProjectDatabase(context: Context) :
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
-        if (oldVersion < 2) createEditorTables(db)
+        if (oldVersion < 2) {
+            createEditorTables(db)
+            // Preserve existing projects and give each one its first editable layer.
+            db.execSQL(
+                """INSERT INTO project_layers
+                    (id, project_id, name, position, is_visible, created_at)
+                    SELECT lower(hex(randomblob(16))), id, 'Слой 1', 0, 1,
+                           CAST(strftime('%s','now') AS INTEGER) * 1000
+                    FROM projects""".trimIndent()
+            )
+        }
     }
 
     companion object {
         private const val DATABASE_NAME = "cartoon_studio_projects.db"
-        private const val DATABASE_VERSION = 2
+        private const val DATABASE_VERSION = 3
     }
 }
