@@ -44,6 +44,7 @@ internal class ProjectDatabase(context: Context) :
                 name TEXT NOT NULL,
                 position INTEGER NOT NULL,
                 is_visible INTEGER NOT NULL DEFAULT 1,
+                is_locked INTEGER NOT NULL DEFAULT 0,
                 created_at INTEGER NOT NULL,
                 FOREIGN KEY(project_id) REFERENCES projects(id) ON DELETE CASCADE
             )""".trimIndent()
@@ -176,10 +177,11 @@ internal class ProjectDatabase(context: Context) :
         if (oldVersion < 5) createProjectImagesTable(db)
         if (oldVersion == 5) db.execSQL("ALTER TABLE project_images ADD COLUMN rotation REAL NOT NULL DEFAULT 0")
         if (oldVersion < 7) createAnimatedObjectTables(db)
+        if (oldVersion >= 2 && oldVersion < 8) db.execSQL("ALTER TABLE project_layers ADD COLUMN is_locked INTEGER NOT NULL DEFAULT 0")
     }
 
     companion object {
         private const val DATABASE_NAME = "cartoon_studio_projects.db"
-        private const val DATABASE_VERSION = 7
+        private const val DATABASE_VERSION = 8
     }
 }
