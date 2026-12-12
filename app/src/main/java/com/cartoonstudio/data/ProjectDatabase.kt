@@ -16,6 +16,7 @@ internal class ProjectDatabase(context: Context) :
         createEditorTables(db)
         createAnimationTables(db)
         addFrameReferenceColumn(db)
+        createProjectImagesTable(db)
     }
 
     private fun createProjects(db: SQLiteDatabase) {
@@ -83,6 +84,28 @@ internal class ProjectDatabase(context: Context) :
         )
     }
 
+
+    private fun createProjectImagesTable(db: SQLiteDatabase) {
+        db.execSQL(
+            """CREATE TABLE project_images (
+                id TEXT NOT NULL PRIMARY KEY,
+                project_id TEXT NOT NULL,
+                layer_id TEXT NOT NULL,
+                frame_id TEXT NOT NULL,
+                file_path TEXT NOT NULL,
+                x REAL NOT NULL,
+                y REAL NOT NULL,
+                width REAL NOT NULL,
+                height REAL NOT NULL,
+                created_at INTEGER NOT NULL,
+                FOREIGN KEY(project_id) REFERENCES projects(id) ON DELETE CASCADE,
+                FOREIGN KEY(layer_id) REFERENCES project_layers(id) ON DELETE CASCADE,
+                FOREIGN KEY(frame_id) REFERENCES animation_frames(id) ON DELETE CASCADE
+            )""".trimIndent()
+        )
+        db.execSQL("CREATE INDEX index_project_images_frame ON project_images(project_id, frame_id, created_at)")
+    }
+
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
         if (oldVersion < 2) {
             createEditorTables(db)
@@ -115,10 +138,11 @@ internal class ProjectDatabase(context: Context) :
                     WHERE frame_id IS NULL""".trimIndent()
             )
         }
+        if (oldVersion < 5) createProjectImagesTable(db)
     }
 
     companion object {
         private const val DATABASE_NAME = "cartoon_studio_projects.db"
-        private const val DATABASE_VERSION = 4
+        private const val DATABASE_VERSION = 5
     }
 }
