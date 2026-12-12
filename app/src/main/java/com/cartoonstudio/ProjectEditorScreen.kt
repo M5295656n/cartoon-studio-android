@@ -46,6 +46,21 @@ import kotlinx.coroutines.withContext
 import java.io.File
 import java.util.UUID
 
+
+private fun decodeProjectImage(path: String): android.graphics.Bitmap? {
+    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+    BitmapFactory.decodeFile(path, bounds)
+    if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
+    var sampleSize = 1
+    while (bounds.outWidth / sampleSize > 2048 || bounds.outHeight / sampleSize > 2048) {
+        sampleSize *= 2
+    }
+    return BitmapFactory.decodeFile(path, BitmapFactory.Options().apply {
+        inSampleSize = sampleSize
+        inPreferredConfig = android.graphics.Bitmap.Config.ARGB_8888
+    })
+}
+
 private val EditorBackground = Color(0xFF10131B)
 private val EditorPanel = Color(0xFF1B2130)
 private val BrushColors = listOf(Color(0xFF171717), Color(0xFFE53935), Color(0xFF1565C0), Color(0xFF2E7D32), Color(0xFFFFB300), Color(0xFF8E24AA))
@@ -126,13 +141,14 @@ fun ProjectEditorScreen(project: StudioProject, repository: ProjectRepository, o
                             require(target.length() in 1..(20L * 1024L * 1024L)) {
                                 "Изображение должно быть не больше 20 МБ"
                             }
-                            val bitmap = BitmapFactory.decodeFile(target.absolutePath)
+                            val bitmap = decodeProjectImage(target.absolutePath)
                                 ?: error("Не удалось прочитать изображение")
                             bitmap
                         }
-                        val width = 0.5f
-                        val height = (width * decoded.height / decoded.width *
-                            project.format.width.toFloat() / project.format.height.toFloat()).coerceAtMost(0.9f)
+                        val heightPerWidth = decoded.height.toFloat() / decoded.width *
+                            project.format.width.toFloat() / project.format.height.toFloat()
+                        val width = minOf(0.5f, 0.9f / heightPerWidth)
+                        val height = width * heightPerWidth
                         val image = withContext(Dispatchers.IO) {
                             repository.addImage(
                                 project.id, layerId, frameId, copiedFile!!.absolutePath,
@@ -163,7 +179,7 @@ fun ProjectEditorScreen(project: StudioProject, repository: ProjectRepository, o
         }
         decodedImages = withContext(Dispatchers.IO) {
             imagePreviews.values.flatten().distinctBy { it.id }.mapNotNull { image ->
-                val bitmap = BitmapFactory.decodeFile(image.filePath)
+                val bitmap = decodeProjectImage(image.filePath)
                 if (bitmap == null) null else image.id to bitmap.asImageBitmap()
             }.toMap()
         }
