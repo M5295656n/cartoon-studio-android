@@ -168,6 +168,9 @@ class ProjectRepository(context: Context) {
         check(database.writableDatabase.delete("animation_frames", "id = ? AND project_id = ?", arrayOf(frameId, projectId)) == 1) {
             "Кадр не найден"
         }
+        database.writableDatabase.execSQL(
+            "DELETE FROM animated_objects WHERE id NOT IN (SELECT DISTINCT animated_object_id FROM image_keyframes)"
+        )
         getFrames(projectId).forEachIndexed { index, frame ->
             database.writableDatabase.update(
                 "animation_frames", ContentValues().apply { put("position", index) },
@@ -281,6 +284,13 @@ class ProjectRepository(context: Context) {
             "animation_frames", arrayOf("id"), "id = ? AND project_id = ?",
             arrayOf(image.frameId, projectId), null, null, null
         ).use { it.moveToFirst() }) { "Кадр не найден" }
+        require(
+            image.x.isFinite() && image.y.isFinite() &&
+                image.width.isFinite() && image.height.isFinite() && image.rotation.isFinite() &&
+                image.width in 0.02f..1f && image.height in 0.02f..1f &&
+                image.x >= 0f && image.y >= 0f &&
+                image.x + image.width <= 1.0001f && image.y + image.height <= 1.0001f
+        ) { "Неверное положение или размер изображения" }
         database.writableDatabase.insertWithOnConflict(
             "image_keyframes", null, keyframeValues(objectId, image.frameId, image),
             android.database.sqlite.SQLiteDatabase.CONFLICT_REPLACE
