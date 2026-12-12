@@ -244,6 +244,7 @@ private fun ProjectCard(
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ProjectDetailsScreen(project: StudioProject, onBack: () -> Unit) {
     Scaffold(
