@@ -111,7 +111,7 @@ internal class ProjectDatabase(context: Context) :
 
     private fun createAnimatedObjectTables(db: SQLiteDatabase) {
         db.execSQL(
-            \"\"\"CREATE TABLE animated_objects (
+            """CREATE TABLE animated_objects (
                 id TEXT NOT NULL PRIMARY KEY,
                 project_id TEXT NOT NULL,
                 layer_id TEXT NOT NULL,
@@ -119,11 +119,11 @@ internal class ProjectDatabase(context: Context) :
                 created_at INTEGER NOT NULL,
                 FOREIGN KEY(project_id) REFERENCES projects(id) ON DELETE CASCADE,
                 FOREIGN KEY(layer_id) REFERENCES project_layers(id) ON DELETE CASCADE
-            )\"\"\".trimIndent()
+            )""".trimIndent()
         )
         db.execSQL("CREATE INDEX index_animated_objects_project ON animated_objects(project_id)")
         db.execSQL(
-            \"\"\"CREATE TABLE image_keyframes (
+            """CREATE TABLE image_keyframes (
                 id TEXT NOT NULL PRIMARY KEY,
                 animated_object_id TEXT NOT NULL,
                 frame_id TEXT NOT NULL,
@@ -136,7 +136,7 @@ internal class ProjectDatabase(context: Context) :
                 UNIQUE(animated_object_id, frame_id),
                 FOREIGN KEY(animated_object_id) REFERENCES animated_objects(id) ON DELETE CASCADE,
                 FOREIGN KEY(frame_id) REFERENCES animation_frames(id) ON DELETE CASCADE
-            )\"\"\".trimIndent()
+            )""".trimIndent()
         )
         db.execSQL("CREATE INDEX index_image_keyframes_object ON image_keyframes(animated_object_id)")
     }
