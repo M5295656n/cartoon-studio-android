@@ -78,7 +78,7 @@ fun ProjectEditorScreen(project: StudioProject, repository: ProjectRepository, o
     var layers by remember { mutableStateOf<List<ProjectLayer>>(emptyList()) }
     var frames by remember { mutableStateOf<List<AnimationFrame>>(emptyList()) }
     var framePreviews by remember { mutableStateOf<Map<String, List<CanvasStroke>>>(emptyMap()) }
-    var importedImages by remember { mutableStateOf<List<ProjectImage>>(emptyList()) }
+    var imagePreviews by remember { mutableStateOf<Map<String, List<ProjectImage>>>(emptyMap()) }
     var decodedImages by remember { mutableStateOf<Map<String, ImageBitmap>>(emptyMap()) }
     val context = LocalContext.current
     var frameIndex by remember { mutableIntStateOf(0) }
@@ -140,7 +140,7 @@ fun ProjectEditorScreen(project: StudioProject, repository: ProjectRepository, o
                                 width = width, height = height
                             )
                         }
-                        importedImages = repository.getImages(project.id, frameId)
+                        imagePreviews = imagePreviews + (frameId to (imagePreviews[frameId].orEmpty() + image))
                         decodedImages = decodedImages + (image.id to decoded.asImageBitmap())
                     } catch (e: Exception) {
                         copiedFile?.delete()
@@ -158,6 +158,15 @@ fun ProjectEditorScreen(project: StudioProject, repository: ProjectRepository, o
         framePreviews = withContext(Dispatchers.IO) {
             frames.associate { frame -> frame.id to repository.getStrokes(project.id, frame.id) }
         }
+        imagePreviews = withContext(Dispatchers.IO) {
+            frames.associate { frame -> frame.id to repository.getImages(project.id, frame.id) }
+        }
+        decodedImages = withContext(Dispatchers.IO) {
+            imagePreviews.values.flatten().distinctBy { it.id }.mapNotNull { image ->
+                val bitmap = BitmapFactory.decodeFile(image.filePath)
+                if (bitmap == null) null else image.id to bitmap.asImageBitmap()
+            }.toMap()
+        }
         if (frameIndex >= frames.size) frameIndex = (frames.size - 1).coerceAtLeast(0)
         if (selectedLayerId !in layers.map { it.id }) selectedLayerId = layers.lastOrNull()?.id
     }
@@ -165,22 +174,7 @@ fun ProjectEditorScreen(project: StudioProject, repository: ProjectRepository, o
     LaunchedEffect(project.id) {
         try { reload() } catch (e: Exception) { error = e.message ?: "Не удалось загрузить холст" }
     }
-    LaunchedEffect(currentFrame?.id) {
-        redoStrokes = emptyList()
-        val frameId = currentFrame?.id ?: return@LaunchedEffect
-        try {
-            val loaded = withContext(Dispatchers.IO) { repository.getImages(project.id, frameId) }
-            importedImages = loaded
-            decodedImages = withContext(Dispatchers.IO) {
-                loaded.mapNotNull { image ->
-                    val bitmap = BitmapFactory.decodeFile(image.filePath)
-                    if (bitmap == null) null else image.id to bitmap.asImageBitmap()
-                }.toMap()
-            }
-        } catch (e: Exception) {
-            error = e.message ?: "Не удалось загрузить изображения"
-        }
-    }
+    LaunchedEffect(currentFrame?.id) { redoStrokes = emptyList() }
     LaunchedEffect(currentFrame?.id, isPlaying) {
         // During playback, use the already loaded frame cache. Reading SQLite for
         // every displayed frame can overwhelm the UI thread at 24–60 FPS.
@@ -288,7 +282,7 @@ fun ProjectEditorScreen(project: StudioProject, repository: ProjectRepository, o
                         drawStrokeSet(previousStrokes, visibleLayerIds, Color(0xFFE53935), 0.22f)
                         drawStrokeSet(nextStrokes, visibleLayerIds, Color(0xFF1565C0), 0.16f)
                     }
-                    importedImages.filter { it.layerId in visibleLayerIds }.forEach { image ->
+                    imagePreviews[currentFrame?.id].orEmpty().filter { it.layerId in visibleLayerIds }.forEach { image ->
                         val bitmap = decodedImages[image.id] ?: return@forEach
                         drawImage(
                             image = bitmap,
