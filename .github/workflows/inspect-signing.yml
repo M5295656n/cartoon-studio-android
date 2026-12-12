@@ -29,9 +29,10 @@ jobs:
           test -n "$KEYSTORE_BASE64" || { echo "Missing ANDROID_KEYSTORE_BASE64"; exit 1; }
           test -n "$STORE_PASSWORD" || { echo "Missing ANDROID_KEYSTORE_PASSWORD"; exit 1; }
           KEYSTORE="$RUNNER_TEMP/cartoon-signing.jks"
+          trap 'rm -f "$KEYSTORE"' EXIT
           printf '%s' "$KEYSTORE_BASE64" | base64 --decode > "$KEYSTORE"
           test -s "$KEYSTORE"
-          echo "Alias and public certificate fingerprint:"
+          echo "Alias, entry type and public certificate SHA-256:"
           keytool -list -v -keystore "$KEYSTORE" -storepass "$STORE_PASSWORD" |
+            sed 's/^[[:space:]]*//' |
             grep -E '^(Alias name:|SHA256:|SHA-256:|Entry type:)'
-          rm -f "$KEYSTORE"
