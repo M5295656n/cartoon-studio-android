@@ -15,7 +15,8 @@ data class CanvasStroke(
     val layerId: String,
     val points: List<NormalizedPoint>,
     val color: Long,
-    val width: Float
+    val width: Float,
+    val frameId: String
 )
 
 
