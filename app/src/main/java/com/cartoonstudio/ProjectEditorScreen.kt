@@ -74,6 +74,7 @@ fun ProjectEditorScreen(project: StudioProject, repository: ProjectRepository, o
     var onionSkin by remember { mutableStateOf(false) }
     val currentFrame = frames.getOrNull(frameIndex)
     var strokes by remember { mutableStateOf<List<CanvasStroke>>(emptyList()) }
+    var redoStrokes by remember { mutableStateOf<List<CanvasStroke>>(emptyList()) }
     var selectedLayerId by remember { mutableStateOf<String?>(null) }
     var brushColor by remember { mutableStateOf(BrushColors.first()) }
     var canvasSize by remember { mutableStateOf(IntSize.Zero) }
@@ -95,6 +96,7 @@ fun ProjectEditorScreen(project: StudioProject, repository: ProjectRepository, o
     LaunchedEffect(project.id) {
         try { reload() } catch (e: Exception) { error = e.message ?: "Не удалось загрузить холст" }
     }
+    LaunchedEffect(currentFrame?.id) { redoStrokes = emptyList() }
     LaunchedEffect(currentFrame?.id, isPlaying) {
         // During playback, use the already loaded frame cache. Reading SQLite for
         // every displayed frame can overwhelm the UI thread at 24–60 FPS.
@@ -148,7 +150,9 @@ fun ProjectEditorScreen(project: StudioProject, repository: ProjectRepository, o
                 contentAlignment = Alignment.Center
             ) {
                 val canvasRatio = project.format.width.toFloat() / project.format.height.toFloat()
-                val fittedCanvasHeight = minOf(maxHeight, maxWidth / canvasRatio)
+                // Keep a small breathing margin around the canvas without
+                // changing its aspect ratio or covering editor controls.
+                val fittedCanvasHeight = minOf(maxHeight, maxWidth / canvasRatio) * 0.96f
                 val fittedCanvasWidth = fittedCanvasHeight * canvasRatio
                 Canvas(
                     Modifier.size(fittedCanvasWidth, fittedCanvasHeight)
@@ -176,6 +180,7 @@ fun ProjectEditorScreen(project: StudioProject, repository: ProjectRepository, o
                                                     }
                                                     val refreshed = withContext(Dispatchers.IO) { repository.getStrokes(project.id, frameId) }
                                                     strokes = refreshed
+                                                    redoStrokes = emptyList()
                                                     framePreviews = framePreviews + (frameId to refreshed)
                                                 } catch (e: Exception) { error = e.message ?: "Не удалось сохранить рисунок" }
                                             }
@@ -321,6 +326,48 @@ fun ProjectEditorScreen(project: StudioProject, repository: ProjectRepository, o
                             .then(if (selected) Modifier.border(2.dp, Color.White, RoundedCornerShape(50)) else Modifier))
                     }
                 }
+            }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("ДЕЙСТВИЯ", color = Color.LightGray, fontSize = 11.sp)
+                Spacer(Modifier.weight(1f))
+                IconButton(
+                    onClick = {
+                        val stroke = strokes.lastOrNull() ?: return@IconButton
+                        scope.launch {
+                            try {
+                                withContext(Dispatchers.IO) { repository.deleteStroke(project.id, stroke.id) }
+                                val refreshed = withContext(Dispatchers.IO) {
+                                    repository.getStrokes(project.id, stroke.frameId)
+                                }
+                                strokes = refreshed
+                                framePreviews = framePreviews + (stroke.frameId to refreshed)
+                                redoStrokes = redoStrokes + stroke
+                            } catch (e: Exception) {
+                                error = e.message ?: "Не удалось отменить действие"
+                            }
+                        }
+                    },
+                    enabled = strokes.isNotEmpty() && !isPlaying
+                ) { Icon(Icons.Default.Undo, "Отменить", tint = Color.LightGray) }
+                IconButton(
+                    onClick = {
+                        val stroke = redoStrokes.lastOrNull() ?: return@IconButton
+                        scope.launch {
+                            try {
+                                withContext(Dispatchers.IO) { repository.restoreStroke(project.id, stroke) }
+                                val refreshed = withContext(Dispatchers.IO) {
+                                    repository.getStrokes(project.id, stroke.frameId)
+                                }
+                                strokes = refreshed
+                                framePreviews = framePreviews + (stroke.frameId to refreshed)
+                                redoStrokes = redoStrokes.dropLast(1)
+                            } catch (e: Exception) {
+                                error = e.message ?: "Не удалось повторить действие"
+                            }
+                        }
+                    },
+                    enabled = redoStrokes.isNotEmpty() && !isPlaying
+                ) { Icon(Icons.Default.Redo, "Повторить", tint = Color.LightGray) }
             }
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text("СЛОИ", color = Color.LightGray, fontSize = 11.sp)

@@ -247,6 +247,32 @@ class ProjectRepository(context: Context) {
         touchProject(projectId)
     }
 
+    fun deleteStroke(projectId: String, strokeId: String) {
+        check(
+            database.writableDatabase.delete(
+                "canvas_strokes", "id = ? AND project_id = ?", arrayOf(strokeId, projectId)
+            ) == 1
+        ) { "Штрих не найден" }
+        touchProject(projectId)
+    }
+
+    fun restoreStroke(projectId: String, stroke: CanvasStroke) {
+        require(stroke.frameId.isNotBlank()) { "Кадр не найден" }
+        val encoded = stroke.points.joinToString(";") { "${it.x},${it.y}" }
+        val values = ContentValues().apply {
+            put("id", stroke.id)
+            put("project_id", projectId)
+            put("layer_id", stroke.layerId)
+            put("points", encoded)
+            put("color", stroke.color)
+            put("stroke_width", stroke.width)
+            put("created_at", System.currentTimeMillis())
+            put("frame_id", stroke.frameId)
+        }
+        database.writableDatabase.insertOrThrow("canvas_strokes", null, values)
+        touchProject(projectId)
+    }
+
     private fun touchProject(id: String) {
         database.writableDatabase.update("projects", ContentValues().apply { put("updated_at", System.currentTimeMillis()) }, "id = ?", arrayOf(id))
     }
