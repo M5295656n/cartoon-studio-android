@@ -445,8 +445,8 @@ fun ProjectEditorScreen(project: StudioProject, repository: ProjectRepository, o
                         drawStrokeSet(nextStrokes, visibleLayerIds, Color(0xFF1565C0), 0.16f)
                     }
                     layers.filter { it.visible }.sortedBy { it.position }.forEach { layer ->
-                        visibleFrameImages.filter { it.layerId == layer.id }.forEach { image ->
-                            val bitmap = decodedImages[image.id] ?: return@forEach
+                        visibleFrameImages.filter { it.layerId == layer.id }.forEach imageLoop@{ image ->
+                            val bitmap = decodedImages[image.id] ?: return@imageLoop
                             val left = image.x * size.width
                             val top = image.y * size.height
                             val width = image.width * size.width
