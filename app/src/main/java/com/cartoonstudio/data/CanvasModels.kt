@@ -5,7 +5,8 @@ data class ProjectLayer(
     val projectId: String,
     val name: String,
     val position: Int,
-    val visible: Boolean
+    val visible: Boolean,
+    val locked: Boolean = false
 )
 
 data class NormalizedPoint(val x: Float, val y: Float)
