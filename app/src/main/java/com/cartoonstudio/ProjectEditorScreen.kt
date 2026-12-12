@@ -216,7 +216,7 @@ fun ProjectEditorScreen(project: StudioProject, repository: ProjectRepository, o
     }
 
     val visibleLayerIds = layers.filter { it.visible }.map { it.id }.toSet()
-    val selectedImage = imagePreviews[currentFrame?.id].orEmpty().firstOrNull { it.id == selectedImageId }
+    val selectedImage = imagePreviews[currentFrame?.id].orEmpty().firstOrNull { it.id == selectedImageId && it.layerId in visibleLayerIds }
 
     fun changeSelectedImage(transform: (ProjectImage) -> ProjectImage) {
         val frameId = currentFrame?.id ?: return
@@ -275,7 +275,7 @@ fun ProjectEditorScreen(project: StudioProject, repository: ProjectRepository, o
                     Text(if (objectMode) "Рисовать" else "Объекты")
                 }
                 Spacer(Modifier.weight(1f))
-                Text(if (objectMode) "Выбор и перемещение" else if (onionSkin) "Луковая кожа включена" else "Рисование пальцем",
+                Text(if (objectMode) "Перемещение" else if (onionSkin) "Луковая кожа" else "Рисование",
                     color = if (objectMode || onionSkin) Color(0xFFB7AFFF) else Color.LightGray, fontSize = 11.sp)
             }
             Spacer(Modifier.height(8.dp))
@@ -426,7 +426,7 @@ fun ProjectEditorScreen(project: StudioProject, repository: ProjectRepository, o
             }
             if (objectMode && selectedImage != null) {
                 Row(
-                    Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                    Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(vertical = 4.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
