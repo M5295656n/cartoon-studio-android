@@ -232,6 +232,40 @@ class ProjectRepository(context: Context) {
         return inserted.last().copy(position = insertAt + count)
     }
 
+    fun getAnimatedObjectTracks(projectId: String): List<AnimatedObjectTrack> {
+        val db = database.readableDatabase
+        val tracks = mutableListOf<AnimatedObjectTrack>()
+        db.query(
+            "animated_objects",
+            arrayOf("id", "layer_id", "file_path"),
+            "project_id = ?",
+            arrayOf(projectId),
+            null, null, "created_at ASC"
+        ).use { objects ->
+            while (objects.moveToNext()) {
+                val objectId = objects.getString(0)
+                val keyPositions = linkedSetOf<Int>()
+                db.rawQuery(
+                    """SELECT f.position
+                       FROM image_keyframes k
+                       INNER JOIN animation_frames f ON f.id = k.frame_id
+                       WHERE k.animated_object_id = ?
+                       ORDER BY f.position ASC""".trimIndent(),
+                    arrayOf(objectId)
+                ).use { keys ->
+                    while (keys.moveToNext()) keyPositions += keys.getInt(0)
+                }
+                tracks += AnimatedObjectTrack(
+                    id = objectId,
+                    layerId = objects.getString(1),
+                    filePath = objects.getString(2),
+                    keyframePositions = keyPositions
+                )
+            }
+        }
+        return tracks
+    }
+
     fun getKeyframeFrameIds(projectId: String): Set<String> {
         val result = linkedSetOf<String>()
         database.readableDatabase.rawQuery(

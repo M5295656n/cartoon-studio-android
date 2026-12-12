@@ -27,3 +27,11 @@ data class AnimationFrame(
     val name: String,
     val position: Int
 )
+
+
+data class AnimatedObjectTrack(
+    val id: String,
+    val layerId: String,
+    val filePath: String,
+    val keyframePositions: Set<Int>
+)
