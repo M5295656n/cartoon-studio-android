@@ -2,6 +2,7 @@ package com.cartoonstudio
 
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme
@@ -55,6 +56,9 @@ fun CartoonStudioApp() {
         outline = Color(0xFF697386)
     )) {
         val opened = selectedProject
+        BackHandler(enabled = opened != null) {
+            selectedProject = null
+        }
         if (opened == null) {
             ProjectsScreen(
                 projects = projects,
