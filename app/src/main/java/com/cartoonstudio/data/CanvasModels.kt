@@ -17,3 +17,11 @@ data class CanvasStroke(
     val color: Long,
     val width: Float
 )
+
+
+data class AnimationFrame(
+    val id: String,
+    val projectId: String,
+    val name: String,
+    val position: Int
+)
