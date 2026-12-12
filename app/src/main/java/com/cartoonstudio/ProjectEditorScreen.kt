@@ -287,7 +287,7 @@ fun ProjectEditorScreen(project: StudioProject, repository: ProjectRepository, o
                 rotation = image.rotation + rotationDelta * imageProgress
             )
         }
-    }.sortedBy { image -> layers.firstOrNull { it.id == image.layerId }?.position ?: -1 }
+    }
 
     Scaffold(
         containerColor = EditorBackground,
@@ -342,7 +342,7 @@ fun ProjectEditorScreen(project: StudioProject, repository: ProjectRepository, o
                         .background(Color.White, RoundedCornerShape(3.dp))
                         .border(1.dp, Color(0xFF596174), RoundedCornerShape(3.dp))
                         .onSizeChanged { canvasSize = it }
-                        .pointerInput(currentFrame?.id, objectMode, canvasSize, visibleLayerIds) {
+                        .pointerInput(currentFrame?.id, objectMode, canvasSize, visibleLayerIds, unlockedLayerIds) {
                             if (objectMode && !isPlaying) {
                                 detectTapGestures { point ->
                                     val frameId = currentFrame?.id
@@ -356,7 +356,7 @@ fun ProjectEditorScreen(project: StudioProject, repository: ProjectRepository, o
                                 }
                             }
                         }
-                        .pointerInput(currentFrame?.id, selectedLayerId, brushColor, canvasSize, isPlaying, objectMode) {
+                        .pointerInput(currentFrame?.id, selectedLayerId, brushColor, canvasSize, isPlaying, objectMode, layers) {
                             if (!isPlaying) {
                                 if (objectMode) {
                                     var activeImageId: String? = null
@@ -444,30 +444,32 @@ fun ProjectEditorScreen(project: StudioProject, repository: ProjectRepository, o
                         drawStrokeSet(previousStrokes, visibleLayerIds, Color(0xFFE53935), 0.22f)
                         drawStrokeSet(nextStrokes, visibleLayerIds, Color(0xFF1565C0), 0.16f)
                     }
-                    visibleFrameImages.filter { it.layerId in visibleLayerIds }.forEach { image ->
-                        val bitmap = decodedImages[image.id] ?: return@forEach
-                        val left = image.x * size.width
-                        val top = image.y * size.height
-                        val width = image.width * size.width
-                        val height = image.height * size.height
-                        val center = Offset(left + width / 2f, top + height / 2f)
-                        rotate(degrees = image.rotation, pivot = center) {
-                            drawImage(
-                                image = bitmap,
-                                dstOffset = IntOffset(left.toInt(), top.toInt()),
-                                dstSize = IntSize(width.toInt().coerceAtLeast(1), height.toInt().coerceAtLeast(1))
-                            )
-                            if (image.id == selectedImageId && objectMode) {
-                                drawRect(
-                                    color = Color(0xFF6D5AE6),
-                                    topLeft = Offset(left, top),
-                                    size = Size(width, height),
-                                    style = Stroke(width = 3.dp.toPx())
+                    layers.filter { it.visible }.sortedBy { it.position }.forEach { layer ->
+                        visibleFrameImages.filter { it.layerId == layer.id }.forEach { image ->
+                            val bitmap = decodedImages[image.id] ?: return@forEach
+                            val left = image.x * size.width
+                            val top = image.y * size.height
+                            val width = image.width * size.width
+                            val height = image.height * size.height
+                            val center = Offset(left + width / 2f, top + height / 2f)
+                            rotate(degrees = image.rotation, pivot = center) {
+                                drawImage(
+                                    image = bitmap,
+                                    dstOffset = IntOffset(left.toInt(), top.toInt()),
+                                    dstSize = IntSize(width.toInt().coerceAtLeast(1), height.toInt().coerceAtLeast(1))
                                 )
+                                if (image.id == selectedImageId && objectMode) {
+                                    drawRect(
+                                        color = Color(0xFF6D5AE6),
+                                        topLeft = Offset(left, top),
+                                        size = Size(width, height),
+                                        style = Stroke(width = 3.dp.toPx())
+                                    )
+                                }
                             }
                         }
+                        drawStrokeSet(visibleFrameStrokes, setOf(layer.id))
                     }
-                    drawStrokeSet(visibleFrameStrokes, visibleLayerIds)
                     if (drawingPoints.size > 1) {
                         val path = Path()
                         drawingPoints.forEachIndexed { index, point ->
