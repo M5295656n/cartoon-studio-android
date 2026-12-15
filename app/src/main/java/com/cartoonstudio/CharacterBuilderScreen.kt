@@ -344,6 +344,69 @@ fun CharacterBuilderScreen(
                         else "Привязана к суставу: ${joints.firstOrNull { it.id == selectedPart.rigAttachment.jointId }?.name ?: "неизвестно"}",
                         color = Color.White, fontSize = 12.sp
                     )
+                    val selectedBitmap = bitmaps[selectedPart.id]
+                    if (selectedBitmap != null) {
+                        val maxWidthForAspect = minOf(
+                            0.9f,
+                            0.9f * selectedBitmap.width.toFloat() /
+                                (canvasRatio * selectedBitmap.height.toFloat())
+                        ).coerceAtLeast(0.04f)
+                        Text("Размер детали · ${(selectedPart.width * 100f).toInt()}% ширины холста", color = Color.White, fontSize = 12.sp)
+                        Slider(
+                            value = selectedPart.width.coerceIn(0.04f, maxWidthForAspect),
+                            onValueChange = { newWidth ->
+                                val newHeight = CharacterPartSizing.heightForWidth(
+                                    newWidth, selectedBitmap.width, selectedBitmap.height, canvasRatio
+                                )
+                                val centerX = selectedPart.x + selectedPart.width / 2f
+                                val centerY = selectedPart.y + selectedPart.height / 2f
+                                parts = parts.map { part ->
+                                    if (part.id == selectedPart.id) part.copy(
+                                        width = newWidth,
+                                        height = newHeight,
+                                        x = (centerX - newWidth / 2f).coerceIn(0f, 1f - newWidth),
+                                        y = (centerY - newHeight / 2f).coerceIn(0f, 1f - newHeight)
+                                    ) else part
+                                }
+                            },
+                            onValueChangeFinished = {
+                                parts.firstOrNull { it.id == selectedPart.id }?.let { changed ->
+                                    scope.launch {
+                                        try { withContext(Dispatchers.IO) { repository.updateImageTransform(project.id, changed) } }
+                                        catch (e: Exception) { error = e.message ?: "Не удалось сохранить размер детали" }
+                                    }
+                                }
+                            },
+                            valueRange = 0.04f..maxWidthForAspect
+                        )
+                    }
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text("Слой детали", color = Color.White, fontSize = 12.sp)
+                        Box {
+                            OutlinedButton(onClick = { layerPartMenuOpen = true }) {
+                                Text(layers.firstOrNull { it.id == selectedPart.layerId }?.name ?: "Выбрать")
+                            }
+                            DropdownMenu(expanded = layerPartMenuOpen, onDismissRequest = { layerPartMenuOpen = false }) {
+                                layers.filter { !it.locked }.forEach { layer ->
+                                    DropdownMenuItem(
+                                        text = { Text(layer.name) },
+                                        onClick = {
+                                            layerPartMenuOpen = false
+                                            scope.launch {
+                                                try {
+                                                    withContext(Dispatchers.IO) {
+                                                        repository.moveImageToLayer(project.id, selectedPart.id, layer.id)
+                                                    }
+                                                    reload()
+                                                    selectedPartId = selectedPart.id
+                                                } catch (e: Exception) { error = e.message ?: "Не удалось переместить деталь на слой" }
+                                            }
+                                        }
+                                    )
+                                }
+                            }
+                        }
+                    }
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         if (selectedPart.rigAttachment == null) {
                             Button(onClick = {
@@ -391,6 +454,47 @@ fun CharacterBuilderScreen(
                 Text(if (characterName.isBlank()) "Сохранить персонажа" else "Сохранить имя")
             }
         }
+        Text("СЛОИ · снизу вверх", color = Color.LightGray, fontSize = 11.sp)
+        layers.forEach { layer ->
+            Row(
+                modifier = Modifier.fillMaxWidth().background(BuilderPanel, RoundedCornerShape(8.dp)).padding(horizontal = 6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                TextButton(onClick = { selectedLayerId = layer.id }, modifier = Modifier.weight(1f)) {
+                    Text(
+                        layer.name + if (layer.id == selectedLayerId) " · выбран" else "",
+                        color = if (layer.id == selectedLayerId) BuilderAccent else Color.White
+                    )
+                }
+                TextButton(onClick = {
+                    scope.launch {
+                        try {
+                            withContext(Dispatchers.IO) { repository.setLayerVisibility(layer.id, !layer.visible) }
+                            reload()
+                        } catch (e: Exception) { error = e.message ?: "Не удалось изменить видимость слоя" }
+                    }
+                }) { Text(if (layer.visible) "Показан" else "Скрыт", color = if (layer.visible) Color(0xFF9BD6A5) else Color.LightGray, fontSize = 10.sp) }
+                TextButton(
+                    enabled = layers.indexOfFirst { it.id == layer.id } > 0,
+                    onClick = {
+                        scope.launch {
+                            try { withContext(Dispatchers.IO) { repository.moveLayer(project.id, layer.id, -1) }; reload() }
+                            catch (e: Exception) { error = e.message ?: "Не удалось изменить порядок слоёв" }
+                        }
+                    }
+                ) { Text("↓") }
+                TextButton(
+                    enabled = layers.indexOfFirst { it.id == layer.id } < layers.lastIndex,
+                    onClick = {
+                        scope.launch {
+                            try { withContext(Dispatchers.IO) { repository.moveLayer(project.id, layer.id, 1) }; reload() }
+                            catch (e: Exception) { error = e.message ?: "Не удалось изменить порядок слоёв" }
+                        }
+                    }
+                ) { Text("↑") }
+            }
+        }
+
         parts.forEach { part ->
             TextButton(
                 onClick = { selectedPartId = part.id },
