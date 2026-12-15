@@ -34,7 +34,7 @@ class RigAttachmentTransformTest {
         val pose = RigAttachmentTransform.evaluate(image, attachment, joints, 1000f, 1000f)
         assertNotNull(pose)
         assertEquals(0f, pose!!.rotationDegrees, 0.001f)
-        val moved = joints.map { if (it.id == "elbow") it.copy(y = 0.75f) else it }
+        val moved = joints.map { if (it.id == "elbow") it.copy(x = 0.5f, y = 0.75f) else it }
         val rotated = RigAttachmentTransform.evaluate(image, attachment, moved, 1000f, 1000f)
         assertNotNull(rotated)
         assertEquals(90f, rotated!!.rotationDegrees, 0.001f)
