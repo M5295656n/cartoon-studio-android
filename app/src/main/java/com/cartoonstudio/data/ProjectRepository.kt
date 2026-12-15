@@ -126,6 +126,23 @@ class ProjectRepository(context: Context) {
         check(database.writableDatabase.update("project_layers", values, "id = ?", arrayOf(layerId)) == 1) { "Слой не найден" }
     }
 
+    fun moveImageToLayer(projectId: String, imageId: String, layerId: String) {
+        val db = database.writableDatabase
+        check(db.query(
+            "project_layers", arrayOf("id"), "id = ? AND project_id = ?",
+            arrayOf(layerId, projectId), null, null, null
+        ).use { it.moveToFirst() }) { "Слой не найден" }
+        val values = ContentValues().apply { put("layer_id", layerId) }
+        val imageUpdated = db.update(
+            "project_images", values, "id = ? AND project_id = ?", arrayOf(imageId, projectId)
+        )
+        val objectUpdated = if (imageUpdated == 1) 0 else db.update(
+            "animated_objects", values, "id = ? AND project_id = ?", arrayOf(imageId, projectId)
+        )
+        check(imageUpdated == 1 || objectUpdated == 1) { "Часть персонажа не найдена" }
+        touchProject(projectId)
+    }
+
     fun moveLayer(projectId: String, layerId: String, direction: Int) {
         require(direction == -1 || direction == 1)
         val layers = getLayers(projectId).toMutableList()
