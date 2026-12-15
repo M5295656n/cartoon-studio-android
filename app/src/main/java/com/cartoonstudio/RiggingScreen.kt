@@ -149,7 +149,7 @@ fun RiggingScreen(project: StudioProject, repository: ProjectRepository, onBack:
         Canvas(
             Modifier.fillMaxWidth().height(420.dp)
                 .background(Color(0xFF242A38), RoundedCornerShape(12.dp))
-                .pointerInput(joints) {
+                .pointerInput(Unit) {
                     detectTapGestures { point ->
                         val hitRadius = 44.dp.toPx()
                         val current = latestJoints.value
@@ -165,14 +165,14 @@ fun RiggingScreen(project: StudioProject, repository: ProjectRepository, onBack:
                     detectDragGestures(
                         onDragStart = { point ->
                             val hitRadius = 48.dp.toPx()
-                            val hit = joints.map { joint ->
-                                joint to hypot(joint.x * size.width - point.x, joint.y * size.height - point.y)
+                            val hit = latestJoints.value.map { joint ->
+                                joint to sqrt((joint.x * size.width - point.x) * (joint.x * size.width - point.x) + (joint.y * size.height - point.y) * (joint.y * size.height - point.y))
                             }.filter { it.second <= hitRadius }.minByOrNull { it.second }?.first
                             activeId = hit?.id
                             if (hit != null) {
                                 selectedId = hit.id
-                                val parent = hit.parentId?.let { pid -> joints.firstOrNull { it.id == pid } }
-                                fixedBoneLength = if (editMode == RigEditMode.POSE && parent != null)
+                                val parent = hit.parentId?.let { pid -> latestJoints.value.firstOrNull { it.id == pid } }
+                                fixedBoneLength = if (latestEditMode.value == RigEditMode.POSE && parent != null)
                                     sqrt(((hit.x - parent.x) * size.width) * ((hit.x - parent.x) * size.width) + ((hit.y - parent.y) * size.height) * ((hit.y - parent.y) * size.height))
                                 else null
                             }
