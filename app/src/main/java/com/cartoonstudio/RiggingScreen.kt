@@ -49,7 +49,7 @@ fun RiggingScreen(project: StudioProject, repository: ProjectRepository, onBack:
         val result = mutableSetOf<String>()
         var frontier = setOf(sourceId)
         while (frontier.isNotEmpty()) {
-            val next = all.filter { it.parentId in frontier && it.id !in result }.map { it.id }.toSet()
+            val next = all.filter { it.parentId != null && it.parentId in frontier && it.id !in result }.map { it.id }.toSet()
             result.addAll(next)
             frontier = next
         }
