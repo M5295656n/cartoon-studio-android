@@ -68,6 +68,7 @@ fun CharacterBuilderScreen(
     var loading by remember { mutableStateOf(true) }
     var error by remember { mutableStateOf<String?>(null) }
     var layerMenuOpen by remember { mutableStateOf(false) }
+    var layerPartMenuOpen by remember { mutableStateOf(false) }
     var bindingDialogOpen by remember { mutableStateOf(false) }
     var jointMenuOpen by remember { mutableStateOf(false) }
     var selectedJointId by remember { mutableStateOf("left_shoulder") }
@@ -77,8 +78,11 @@ fun CharacterBuilderScreen(
     var characterName by remember { mutableStateOf("") }
     var nameDialogOpen by remember { mutableStateOf(false) }
     var nameDraft by remember { mutableStateOf("") }
-    val latestParts = rememberUpdatedState(parts)
     val canvasRatio = project.format.width.toFloat() / project.format.height.toFloat()
+    val layerPositions = layers.associate { it.id to it.position }
+    val orderedParts = parts.sortedWith(compareBy<ProjectImage>({ layerPositions[it.layerId] ?: 0 }, { parts.indexOf(it) }))
+    val visibleParts = orderedParts.filter { part -> layers.firstOrNull { it.id == part.layerId }?.visible != false }
+    val latestParts = rememberUpdatedState(visibleParts)
 
     suspend fun reload() {
         layers = withContext(Dispatchers.IO) { repository.getLayers(project.id) }
@@ -141,9 +145,9 @@ fun CharacterBuilderScreen(
                             require(bounds.outWidth > 0 && bounds.outHeight > 0) { "Не удалось прочитать изображение" }
                             Triple(file, bounds.outWidth, bounds.outHeight)
                         }
-                        val normalizedHeight = (0.28f * result.third / result.second * canvasRatio)
-                            .coerceIn(0.06f, 0.8f)
-                        val normalizedWidth = 0.28f.coerceAtMost(0.9f / (normalizedHeight / canvasRatio))
+                        val fittedSize = CharacterPartSizing.fit(result.second, result.third, canvasRatio)
+                        val normalizedWidth = fittedSize.width
+                        val normalizedHeight = fittedSize.height
                         val image = withContext(Dispatchers.IO) {
                             repository.addImage(
                                 project.id, targetLayer, targetFrame, result.first.absolutePath,
@@ -204,6 +208,15 @@ fun CharacterBuilderScreen(
                     }
                 }
             }
+            OutlinedButton(onClick = {
+                scope.launch {
+                    try {
+                        val created = withContext(Dispatchers.IO) { repository.addLayer(project.id) }
+                        reload()
+                        selectedLayerId = created.id
+                    } catch (e: Exception) { error = e.message ?: "Не удалось добавить слой" }
+                }
+            }, enabled = !loading) { Text("+ Слой") }
         }
 
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -273,7 +286,7 @@ fun CharacterBuilderScreen(
                         )
                     }
             ) {
-                parts.forEach { part ->
+                visibleParts.forEach { part ->
                     val bitmap = bitmaps[part.id] ?: return@forEach
                     val left = (part.x * size.width).toInt()
                     val top = (part.y * size.height).toInt()
