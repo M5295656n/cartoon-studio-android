@@ -26,7 +26,7 @@ import com.cartoonstudio.data.StudioProject
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import kotlin.math.hypot
+import kotlin.math.sqrt
 
 private enum class RigEditMode { POSE, PROPORTIONS }
 
@@ -67,7 +67,7 @@ fun RiggingScreen(project: StudioProject, repository: ProjectRepository, onBack:
             val parentY = parent.y * height
             val vx = targetX - parentX
             val vy = targetY - parentY
-            val distance = hypot(vx, vy).coerceAtLeast(0.001f)
+            val distance = sqrt(vx, vy).coerceAtLeast(0.001f)
             targetX = parentX + vx / distance * fixedLength
             targetY = parentY + vy / distance * fixedLength
         }
@@ -117,7 +117,7 @@ fun RiggingScreen(project: StudioProject, repository: ProjectRepository, onBack:
         loading = false
     }
 
-    val selected = joints.firstOrNull { it.id == selectedId }
+    val latestJoints = rememberUpdatedState(joints)\n    val latestEditMode = rememberUpdatedState(editMode)\n    val selected = joints.firstOrNull { it.id == selectedId }
     Column(
         Modifier.fillMaxSize().background(Color(0xFF10131B)).verticalScroll(rememberScrollState()).padding(12.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)
@@ -156,7 +156,7 @@ fun RiggingScreen(project: StudioProject, repository: ProjectRepository, onBack:
                         if (hit != null) selectedId = hit.id
                     }
                 }
-                .pointerInput(joints, editMode) {
+                .pointerInput(Unit) {
                     var activeId: String? = null
                     var fixedBoneLength: Float? = null
                     detectDragGestures(
@@ -177,10 +177,10 @@ fun RiggingScreen(project: StudioProject, repository: ProjectRepository, onBack:
                         onDrag = { change, amount ->
                             val id = activeId ?: return@detectDragGestures
                             change.consume()
-                            joints = moveJoint(joints, id, amount.x, amount.y, size.width.toFloat(), size.height.toFloat(), fixedBoneLength)
+                            joints = moveJoint(latestJoints.value, id, amount.x, amount.y, size.width.toFloat(), size.height.toFloat(), fixedBoneLength)
                         },
                         onDragEnd = {
-                            if (activeId != null) saveChange(joints)
+                            if (activeId != null) saveChange(latestJoints.value)
                             activeId = null
                             fixedBoneLength = null
                         },
