@@ -65,7 +65,7 @@ fun RiggingScreen(project: StudioProject, repository: ProjectRepository, onBack:
         Text("Перетаскивай точки суставов прямо на схеме. Связи между ними сохраняются автоматически.", color = Color.LightGray, fontSize = 12.sp)
         Canvas(
             Modifier.fillMaxWidth().height(390.dp).background(Color(0xFF242A38), RoundedCornerShape(12.dp))
-                .pointerInput(joints) {
+                .pointerInput(Unit) {
                     detectTapGestures { point ->
                         val hit = joints.minByOrNull {
                             val dx = it.x * size.width - point.x
