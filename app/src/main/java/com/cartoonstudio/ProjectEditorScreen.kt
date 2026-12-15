@@ -96,6 +96,7 @@ private fun DrawScope.drawStrokeSet(
 @Composable
 fun ProjectEditorScreen(project: StudioProject, repository: ProjectRepository, onBack: () -> Unit) {
     val scope = rememberCoroutineScope()
+    var showRigging by remember { mutableStateOf(false) }
     var layers by remember { mutableStateOf<List<ProjectLayer>>(emptyList()) }
     var frames by remember { mutableStateOf<List<AnimationFrame>>(emptyList()) }
     var framePreviews by remember { mutableStateOf<Map<String, List<CanvasStroke>>>(emptyMap()) }
@@ -307,10 +308,16 @@ fun ProjectEditorScreen(project: StudioProject, repository: ProjectRepository, o
                     }
                 },
                 navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.Default.ArrowBack, "Назад") } },
+                actions = { TextButton(onClick = { showRigging = true }, enabled = !isPlaying) { Text("Риг", color = Color(0xFFFFC857)) } },
                 colors = TopAppBarDefaults.topAppBarColors(containerColor = EditorBackground, titleContentColor = Color.White)
             )
         }
     ) { padding ->
+        if (showRigging) {
+            Box(Modifier.fillMaxSize().padding(padding)) {
+                RiggingScreen(project, repository) { showRigging = false }
+            }
+        } else {
         Column(Modifier.fillMaxSize().padding(padding).verticalScroll(rememberScrollState()).padding(horizontal = 12.dp)) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Text("ХОЛСТ", color = Color.LightGray, fontSize = 11.sp)
@@ -897,6 +904,7 @@ fun ProjectEditorScreen(project: StudioProject, repository: ProjectRepository, o
                     }
                 }
             }
+        }
         }
     }
 
