@@ -25,6 +25,7 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.IntOffset
@@ -72,6 +73,7 @@ fun CharacterBuilderScreen(
     var selectedJointId by remember { mutableStateOf("left_shoulder") }
     var pivotPreset by remember { mutableStateOf("top") }
     var canvasZoom by remember { mutableFloatStateOf(1f) }
+    var canvasPan by remember { mutableStateOf(Offset.Zero) }
     var characterName by remember { mutableStateOf("") }
     var nameDialogOpen by remember { mutableStateOf(false) }
     var nameDraft by remember { mutableStateOf("") }
@@ -209,16 +211,16 @@ fun CharacterBuilderScreen(
             TextButton(onClick = { canvasZoom = (canvasZoom - 0.25f).coerceAtLeast(1f) }) { Text("−") }
             Slider(value = canvasZoom, onValueChange = { canvasZoom = it }, valueRange = 1f..3f, steps = 7, modifier = Modifier.weight(1f))
             Text("${(canvasZoom * 100).toInt()}%", color = BuilderAccent, fontSize = 11.sp)
-            TextButton(onClick = { canvasZoom = 1f }) { Text("Сброс") }
+            TextButton(onClick = { canvasZoom = 1f; canvasPan = Offset.Zero }) { Text("Сброс") }
         }
-        Text("Перетащи выбранную часть на нужное место. Увеличь холст для точной подгонки; кости и суставы остаются видимыми.", color = Color.LightGray, fontSize = 12.sp)
+        Text("Перетаскивай детали по скелету. Увеличь масштаб и двигай холст за пустое место для точной подгонки.", color = Color.LightGray, fontSize = 12.sp)
 
-        BoxWithConstraints(Modifier.fillMaxWidth()) {
+        BoxWithConstraints(Modifier.fillMaxWidth().clipToBounds()) {
             val canvasHeight = (maxWidth / canvasRatio).coerceIn(250.dp, 440.dp)
             Canvas(
                 Modifier.fillMaxWidth().height(canvasHeight)
                     .background(Color(0xFF242A38), RoundedCornerShape(12.dp))
-                    .graphicsLayer { scaleX = canvasZoom; scaleY = canvasZoom }
+                    .graphicsLayer { scaleX = canvasZoom; scaleY = canvasZoom; translationX = canvasPan.x; translationY = canvasPan.y }
                     .pointerInput(Unit) {
                         detectTapGestures { point ->
                             val hit = latestParts.value.asReversed().firstOrNull { part ->
@@ -239,8 +241,17 @@ fun CharacterBuilderScreen(
                                 selectedPartId = activeId
                             },
                             onDrag = { change, amount ->
-                                val id = activeId ?: return@detectDragGestures
                                 change.consume()
+                                val id = activeId
+                                if (id == null) {
+                                    val maxPanX = size.width * (canvasZoom - 1f) / 2f
+                                    val maxPanY = size.height * (canvasZoom - 1f) / 2f
+                                    canvasPan = Offset(
+                                        (canvasPan.x + amount.x).coerceIn(-maxPanX, maxPanX),
+                                        (canvasPan.y + amount.y).coerceIn(-maxPanY, maxPanY)
+                                    )
+                                    return@detectDragGestures
+                                }
                                 parts = latestParts.value.map { part ->
                                     if (part.id == id) {
                                         val nx = (part.x + amount.x / size.width).coerceIn(0f, 1f - part.width)
