@@ -117,7 +117,9 @@ fun RiggingScreen(project: StudioProject, repository: ProjectRepository, onBack:
         loading = false
     }
 
-    val latestJoints = rememberUpdatedState(joints)\n    val latestEditMode = rememberUpdatedState(editMode)\n    val selected = joints.firstOrNull { it.id == selectedId }
+    val latestJoints = rememberUpdatedState(joints)
+    val latestEditMode = rememberUpdatedState(editMode)
+    val selected = joints.firstOrNull { it.id == selectedId }
     Column(
         Modifier.fillMaxSize().background(Color(0xFF10131B)).verticalScroll(rememberScrollState()).padding(12.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)
@@ -150,7 +152,8 @@ fun RiggingScreen(project: StudioProject, repository: ProjectRepository, onBack:
                 .pointerInput(joints) {
                     detectTapGestures { point ->
                         val hitRadius = 44.dp.toPx()
-                        val current = latestJoints.value\n                            val hit = current.map { joint ->
+                        val current = latestJoints.value
+                            val hit = current.map { joint ->
                             joint to sqrt((joint.x * size.width - point.x) * (joint.x * size.width - point.x) + (joint.y * size.height - point.y) * (joint.y * size.height - point.y))
                         }.filter { it.second <= hitRadius }.minByOrNull { it.second }?.first
                         if (hit != null) selectedId = hit.id
