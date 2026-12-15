@@ -32,7 +32,8 @@ internal class ProjectDatabase(context: Context) :
                 frame_rate INTEGER NOT NULL,
                 created_at INTEGER NOT NULL,
                 updated_at INTEGER NOT NULL,
-                last_opened_at INTEGER
+                last_opened_at INTEGER,
+                character_name TEXT
             )""".trimIndent()
         )
         db.execSQL("CREATE INDEX index_projects_updated_at ON projects(updated_at DESC)")
@@ -213,10 +214,11 @@ internal class ProjectDatabase(context: Context) :
         if (oldVersion >= 2 && oldVersion < 8) db.execSQL("ALTER TABLE project_layers ADD COLUMN is_locked INTEGER NOT NULL DEFAULT 0")
         if (oldVersion < 9) createRigTables(db)
         if (oldVersion < 10) createRigAttachmentTable(db)
+        if (oldVersion < 11) db.execSQL("ALTER TABLE projects ADD COLUMN character_name TEXT")
     }
 
     companion object {
         private const val DATABASE_NAME = "cartoon_studio_projects.db"
-        private const val DATABASE_VERSION = 10
+        private const val DATABASE_VERSION = 11
     }
 }

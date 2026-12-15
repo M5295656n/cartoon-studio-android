@@ -46,8 +46,22 @@ class ProjectRepository(context: Context) {
         }
     }
 
-    fun rename(id: String, newName: String) {
-        val cleanName = newName.trim()
+    fun getCharacterName(projectId: String): String? {
+        database.readableDatabase.query("projects", arrayOf("character_name"), "id = ?", arrayOf(projectId), null, null, null).use { cursor ->
+            if (!cursor.moveToFirst() || cursor.isNull(0)) return null
+            return cursor.getString(0)
+        }
+    }
+
+    fun saveCharacterName(projectId: String, name: String) {
+        val cleanName = name.trim()
+        require(cleanName.isNotEmpty()) { "Укажи имя персонажа" }
+        require(cleanName.length <= 60) { "Имя персонажа не должно быть длиннее 60 символов" }
+        val values = ContentValues().apply { put("character_name", cleanName); put("updated_at", System.currentTimeMillis()) }
+        check(database.writableDatabase.update("projects", values, "id = ?", arrayOf(projectId)) == 1) { "Проект не найден" }
+    }
+
+    fun rename(id: String, newName: String) {        val cleanName = newName.trim()
         require(cleanName.isNotEmpty()) { "Название проекта не может быть пустым" }
         val values = ContentValues().apply { put("name", cleanName); put("updated_at", System.currentTimeMillis()) }
         check(database.writableDatabase.update("projects", values, "id = ?", arrayOf(id)) == 1) { "Проект не найден" }
