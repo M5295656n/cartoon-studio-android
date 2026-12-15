@@ -704,6 +704,53 @@ class ProjectRepository(context: Context) {
         touchProject(projectId)
     }
 
+
+    fun getRigJoints(projectId: String): List<RigJoint> {
+        val result = mutableListOf<RigJoint>()
+        val cursor = database.readableDatabase.query(
+            "rig_joints", null, "project_id = ?", arrayOf(projectId), null, null, "rowid ASC"
+        )
+        cursor.use { c ->
+            while (c.moveToNext()) {
+                val parentIndex = c.getColumnIndexOrThrow("parent_id")
+                result += RigJoint(
+                    id = c.getString(c.getColumnIndexOrThrow("id")),
+                    projectId = projectId,
+                    name = c.getString(c.getColumnIndexOrThrow("name")),
+                    parentId = if (c.isNull(parentIndex)) null else c.getString(parentIndex),
+                    x = c.getFloat(c.getColumnIndexOrThrow("x")),
+                    y = c.getFloat(c.getColumnIndexOrThrow("y"))
+                )
+            }
+        }
+        return result
+    }
+
+    fun saveRigJoints(projectId: String, joints: List<RigJoint>) {
+        require(joints.all { it.projectId == projectId && it.x.isFinite() && it.y.isFinite() && it.x in 0f..1f && it.y in 0f..1f }) {
+            "Некорректные координаты рига"
+        }
+        val ids = joints.map { it.id }.toSet()
+        require(ids.size == joints.size && joints.all { it.parentId == null || (it.parentId in ids && it.parentId != it.id) }) {
+            "Некорректная иерархия суставов"
+        }
+        val db = database.writableDatabase
+        db.beginTransaction()
+        try {
+            db.delete("rig_joints", "project_id = ?", arrayOf(projectId))
+            joints.forEach { joint ->
+                val values = ContentValues().apply {
+                    put("id", joint.id); put("project_id", projectId); put("name", joint.name)
+                    if (joint.parentId == null) putNull("parent_id") else put("parent_id", joint.parentId)
+                    put("x", joint.x); put("y", joint.y)
+                }
+                db.insertOrThrow("rig_joints", null, values)
+            }
+            db.setTransactionSuccessful()
+        } finally { db.endTransaction() }
+        touchProject(projectId)
+    }
+
     private fun touchProject(id: String) {
         database.writableDatabase.update("projects", ContentValues().apply { put("updated_at", System.currentTimeMillis()) }, "id = ?", arrayOf(id))
     }
