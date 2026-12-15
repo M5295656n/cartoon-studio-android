@@ -24,6 +24,7 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.drawscope.translate
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.IntOffset
@@ -70,6 +71,10 @@ fun CharacterBuilderScreen(
     var jointMenuOpen by remember { mutableStateOf(false) }
     var selectedJointId by remember { mutableStateOf("left_shoulder") }
     var pivotPreset by remember { mutableStateOf("top") }
+    var canvasZoom by remember { mutableFloatStateOf(1f) }
+    var characterName by remember { mutableStateOf("") }
+    var nameDialogOpen by remember { mutableStateOf(false) }
+    var nameDraft by remember { mutableStateOf("") }
     val latestParts = rememberUpdatedState(parts)
     val canvasRatio = project.format.width.toFloat() / project.format.height.toFloat()
 
@@ -81,6 +86,7 @@ fun CharacterBuilderScreen(
         }
         val frames = withContext(Dispatchers.IO) { repository.getFrames(project.id) }
         frameId = frames.firstOrNull()?.id
+        characterName = withContext(Dispatchers.IO) { repository.getCharacterName(project.id).orEmpty() }
         joints = withContext(Dispatchers.IO) { repository.getRigJoints(project.id) }
         if (joints.isEmpty()) {
             val defaults = RigSkeletonDefaults.forProject(project.id)
@@ -168,7 +174,10 @@ fun CharacterBuilderScreen(
                 Text("СБОРКА ПЕРСОНАЖА", color = Color.White, fontSize = 17.sp)
                 Text("Добавляй PNG прямо на видимый скелет", color = Color.LightGray, fontSize = 11.sp)
             }
-            TextButton(onClick = onBack) { Text("К анимации") }
+            Column(horizontalAlignment = Alignment.End) {
+                TextButton(onClick = onBack) { Text("К анимации") }
+                Text(characterName.ifBlank { "Без имени" }, color = Color.LightGray, fontSize = 10.sp)
+            }
         }
 
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -195,16 +204,21 @@ fun CharacterBuilderScreen(
             }
         }
 
-        Text(
-            "Перетащи выбранную часть на нужное место. Кости и суставы остаются поверх изображения.",
-            color = Color.LightGray, fontSize = 12.sp
-        )
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text("МАСШТАБ", color = Color.LightGray, fontSize = 11.sp)
+            TextButton(onClick = { canvasZoom = (canvasZoom - 0.25f).coerceAtLeast(1f) }) { Text("−") }
+            Slider(value = canvasZoom, onValueChange = { canvasZoom = it }, valueRange = 1f..3f, steps = 7, modifier = Modifier.weight(1f))
+            Text("${(canvasZoom * 100).toInt()}%", color = BuilderAccent, fontSize = 11.sp)
+            TextButton(onClick = { canvasZoom = 1f }) { Text("Сброс") }
+        }
+        Text("Перетащи выбранную часть на нужное место. Увеличь холст для точной подгонки; кости и суставы остаются видимыми.", color = Color.LightGray, fontSize = 12.sp)
 
         BoxWithConstraints(Modifier.fillMaxWidth()) {
             val canvasHeight = (maxWidth / canvasRatio).coerceIn(250.dp, 440.dp)
             Canvas(
                 Modifier.fillMaxWidth().height(canvasHeight)
                     .background(Color(0xFF242A38), RoundedCornerShape(12.dp))
+                    .graphicsLayer { scaleX = canvasZoom; scaleY = canvasZoom }
                     .pointerInput(Unit) {
                         detectTapGestures { point ->
                             val hit = latestParts.value.asReversed().firstOrNull { part ->
@@ -344,7 +358,15 @@ fun CharacterBuilderScreen(
             }
         }
 
-        Text("ЧАСТИ ПЕРСОНАЖА · ${parts.size}", color = Color.LightGray, fontSize = 11.sp)
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text("ПЕРСОНАЖ · ${parts.size} ЧАСТЕЙ", color = Color.LightGray, fontSize = 11.sp)
+                Text(if (characterName.isBlank()) "Ещё не сохранён под именем" else "Сохранён: $characterName", color = if (characterName.isBlank()) Color(0xFFFFC857) else Color(0xFF9BD6A5), fontSize = 11.sp)
+            }
+            Button(onClick = { nameDraft = characterName; nameDialogOpen = true }, enabled = parts.isNotEmpty()) {
+                Text(if (characterName.isBlank()) "Сохранить персонажа" else "Сохранить имя")
+            }
+        }
         parts.forEach { part ->
             TextButton(
                 onClick = { selectedPartId = part.id },
@@ -364,6 +386,28 @@ fun CharacterBuilderScreen(
 
         if (loading) LinearProgressIndicator(Modifier.fillMaxWidth())
 
+        if (nameDialogOpen) {
+            AlertDialog(
+                onDismissRequest = { nameDialogOpen = false },
+                title = { Text("Сохранить персонажа") },
+                text = {
+                    OutlinedTextField(value = nameDraft, onValueChange = { nameDraft = it.take(60) }, label = { Text("Имя персонажа") }, placeholder = { Text("Например, Михаил") }, singleLine = true)
+                },
+                confirmButton = {
+                    TextButton(enabled = nameDraft.isNotBlank(), onClick = {
+                        val cleanName = nameDraft.trim()
+                        scope.launch {
+                            try {
+                                withContext(Dispatchers.IO) { repository.saveCharacterName(project.id, cleanName) }
+                                characterName = cleanName
+                                nameDialogOpen = false
+                            } catch (e: Exception) { error = e.message ?: "Не удалось сохранить имя персонажа" }
+                        }
+                    }) { Text("Сохранить") }
+                },
+                dismissButton = { TextButton(onClick = { nameDialogOpen = false }) { Text("Отмена") } }
+            )
+        }
         if (bindingDialogOpen && selectedPart != null) {
             val pivot = when (pivotPreset) {
                 "center" -> 0.5f to 0.5f
