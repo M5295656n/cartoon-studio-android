@@ -19,6 +19,7 @@ internal class ProjectDatabase(context: Context) :
         createProjectImagesTable(db)
         createAnimatedObjectTables(db)
         createRigTables(db)
+        createRigAttachmentTable(db)
     }
 
     private fun createProjects(db: SQLiteDatabase) {
@@ -159,6 +160,21 @@ internal class ProjectDatabase(context: Context) :
         db.execSQL("CREATE INDEX index_rig_joints_project ON rig_joints(project_id)")
     }
 
+    private fun createRigAttachmentTable(db: SQLiteDatabase) {
+        db.execSQL(
+            """CREATE TABLE rig_attachments (
+                animated_object_id TEXT NOT NULL PRIMARY KEY,
+                joint_id TEXT NOT NULL,
+                pivot_x REAL NOT NULL,
+                pivot_y REAL NOT NULL,
+                rest_angle REAL NOT NULL,
+                created_at INTEGER NOT NULL,
+                FOREIGN KEY(animated_object_id) REFERENCES animated_objects(id) ON DELETE CASCADE
+            )""".trimIndent()
+        )
+        db.execSQL("CREATE INDEX index_rig_attachments_joint ON rig_attachments(joint_id)")
+    }
+
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
         if (oldVersion < 2) {
             createEditorTables(db)
@@ -196,10 +212,11 @@ internal class ProjectDatabase(context: Context) :
         if (oldVersion < 7) createAnimatedObjectTables(db)
         if (oldVersion >= 2 && oldVersion < 8) db.execSQL("ALTER TABLE project_layers ADD COLUMN is_locked INTEGER NOT NULL DEFAULT 0")
         if (oldVersion < 9) createRigTables(db)
+        if (oldVersion < 10) createRigAttachmentTable(db)
     }
 
     companion object {
         private const val DATABASE_NAME = "cartoon_studio_projects.db"
-        private const val DATABASE_VERSION = 9
+        private const val DATABASE_VERSION = 10
     }
 }

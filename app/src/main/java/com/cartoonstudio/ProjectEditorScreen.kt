@@ -28,6 +28,7 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.rotate
+import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
@@ -44,6 +45,8 @@ import com.cartoonstudio.data.ProjectImage
 import com.cartoonstudio.data.ProjectImageTransform
 import com.cartoonstudio.data.ProjectLayer
 import com.cartoonstudio.data.ProjectRepository
+import com.cartoonstudio.data.RigJoint
+import com.cartoonstudio.data.RigAttachmentTransform
 import com.cartoonstudio.data.StudioProject
 import kotlinx.coroutines.Dispatchers
 import androidx.compose.runtime.withFrameNanos
@@ -97,6 +100,11 @@ private fun DrawScope.drawStrokeSet(
 fun ProjectEditorScreen(project: StudioProject, repository: ProjectRepository, onBack: () -> Unit) {
     val scope = rememberCoroutineScope()
     var showRigging by remember { mutableStateOf(false) }
+    var rigJoints by remember { mutableStateOf<List<RigJoint>>(emptyList()) }
+    var showRigBindingDialog by remember { mutableStateOf(false) }
+    var showRigJointMenu by remember { mutableStateOf(false) }
+    var rigBindingJointId by remember { mutableStateOf("left_shoulder") }
+    var rigPivotPreset by remember { mutableStateOf("top") }
     var layers by remember { mutableStateOf<List<ProjectLayer>>(emptyList()) }
     var frames by remember { mutableStateOf<List<AnimationFrame>>(emptyList()) }
     var framePreviews by remember { mutableStateOf<Map<String, List<CanvasStroke>>>(emptyMap()) }
@@ -186,6 +194,7 @@ fun ProjectEditorScreen(project: StudioProject, repository: ProjectRepository, o
 
     suspend fun reload() {
         layers = withContext(Dispatchers.IO) { repository.getLayers(project.id) }
+        rigJoints = withContext(Dispatchers.IO) { repository.getRigJoints(project.id) }
         frames = withContext(Dispatchers.IO) { repository.getFrames(project.id) }
         framePreviews = withContext(Dispatchers.IO) {
             frames.associate { frame -> frame.id to repository.getStrokes(project.id, frame.id) }
@@ -207,6 +216,12 @@ fun ProjectEditorScreen(project: StudioProject, repository: ProjectRepository, o
 
     LaunchedEffect(project.id) {
         try { reload() } catch (e: Exception) { error = e.message ?: "Не удалось загрузить холст" }
+    }
+    LaunchedEffect(showRigging) {
+        if (!showRigging) {
+            try { rigJoints = withContext(Dispatchers.IO) { repository.getRigJoints(project.id) } }
+            catch (e: Exception) { error = e.message ?: "Не удалось загрузить скелет" }
+        }
     }
     LaunchedEffect(currentFrame?.id) { redoStrokes = emptyList() }
     LaunchedEffect(currentFrame?.id, isPlaying) {
@@ -246,6 +261,26 @@ fun ProjectEditorScreen(project: StudioProject, repository: ProjectRepository, o
     val selectedImage = imagePreviews[currentFrame?.id].orEmpty().firstOrNull { it.id == selectedImageId && it.layerId in visibleLayerIds && it.layerId in unlockedLayerIds }
     val selectedObjectTrack = selectedImage?.animationObjectId?.let { id -> objectTracks.firstOrNull { it.id == id } }
     val selectedFrameHasKeyframe = currentFrame?.position?.let { it in selectedObjectTrack?.keyframePositions.orEmpty() } == true
+
+    fun imageContains(image: ProjectImage, point: NormalizedPoint): Boolean {
+        val attachment = image.rigAttachment ?: return ProjectImageTransform.contains(image, point)
+        val width = canvasSize.width.toFloat()
+        val height = canvasSize.height.toFloat()
+        if (width <= 0f || height <= 0f) return false
+        val pose = RigAttachmentTransform.evaluate(image, attachment, rigJoints, width, height)
+            ?: return ProjectImageTransform.contains(image, point)
+        val worldX = point.x * width - pose.translateX
+        val worldY = point.y * height - pose.translateY
+        val dx = worldX - pose.pivotX
+        val dy = worldY - pose.pivotY
+        val radians = Math.toRadians(-pose.rotationDegrees.toDouble())
+        val localX = pose.pivotX + dx * kotlin.math.cos(radians).toFloat() - dy * kotlin.math.sin(radians).toFloat()
+        val localY = pose.pivotY + dx * kotlin.math.sin(radians).toFloat() + dy * kotlin.math.cos(radians).toFloat()
+        return ProjectImageTransform.contains(
+            image.copy(rotation = 0f),
+            NormalizedPoint(localX / width, localY / height)
+        )
+    }
 
     fun changeSelectedImage(transform: (ProjectImage) -> ProjectImage) {
         val frameId = currentFrame?.id ?: return
@@ -356,21 +391,21 @@ fun ProjectEditorScreen(project: StudioProject, repository: ProjectRepository, o
                         .background(Color.White, RoundedCornerShape(3.dp))
                         .border(1.dp, Color(0xFF596174), RoundedCornerShape(3.dp))
                         .onSizeChanged { canvasSize = it }
-                        .pointerInput(currentFrame?.id, objectMode, canvasSize, visibleLayerIds, unlockedLayerIds) {
+                        .pointerInput(currentFrame?.id, objectMode, canvasSize, visibleLayerIds, unlockedLayerIds, rigJoints) {
                             if (objectMode && !isPlaying) {
                                 detectTapGestures { point ->
                                     val frameId = currentFrame?.id
                                     if (frameId != null && canvasSize.width > 0 && canvasSize.height > 0) {
                                         val normalized = NormalizedPoint(point.x / canvasSize.width, point.y / canvasSize.height)
                                         val hit = imagePreviews[frameId].orEmpty().asReversed().firstOrNull {
-                                            it.layerId in unlockedLayerIds && ProjectImageTransform.contains(it, normalized)
+                                            it.layerId in unlockedLayerIds && imageContains(it, normalized)
                                         }
                                         selectedImageId = hit?.id
                                     }
                                 }
                             }
                         }
-                        .pointerInput(currentFrame?.id, selectedLayerId, brushColor, canvasSize, isPlaying, objectMode, layers) {
+                        .pointerInput(currentFrame?.id, selectedLayerId, brushColor, canvasSize, isPlaying, objectMode, layers, rigJoints) {
                             if (!isPlaying) {
                                 if (objectMode) {
                                     var activeImageId: String? = null
@@ -381,7 +416,7 @@ fun ProjectEditorScreen(project: StudioProject, repository: ProjectRepository, o
                                             if (frameId != null && canvasSize.width > 0 && canvasSize.height > 0) {
                                                 val point = NormalizedPoint(start.x / canvasSize.width, start.y / canvasSize.height)
                                                 val hit = imagePreviews[frameId].orEmpty().asReversed().firstOrNull {
-                                                    it.layerId in unlockedLayerIds && ProjectImageTransform.contains(it, point)
+                                                    it.layerId in unlockedLayerIds && imageContains(it, point)
                                                 }
                                                 activeImageId = hit?.id
                                                 selectedImageId = hit?.id
@@ -466,7 +501,10 @@ fun ProjectEditorScreen(project: StudioProject, repository: ProjectRepository, o
                             val width = image.width * size.width
                             val height = image.height * size.height
                             val center = Offset(left + width / 2f, top + height / 2f)
-                            rotate(degrees = image.rotation, pivot = center) {
+                            val attachmentPose = image.rigAttachment?.let {
+                                RigAttachmentTransform.evaluate(image, it, rigJoints, size.width, size.height)
+                            }
+                            val drawPart: DrawScope.() -> Unit = {
                                 drawImage(
                                     image = bitmap,
                                     dstOffset = IntOffset(left.toInt(), top.toInt()),
@@ -480,6 +518,17 @@ fun ProjectEditorScreen(project: StudioProject, repository: ProjectRepository, o
                                         style = Stroke(width = 3.dp.toPx())
                                     )
                                 }
+                            }
+                            if (attachmentPose != null) {
+                                translate(attachmentPose.translateX, attachmentPose.translateY) {
+                                    rotate(
+                                        degrees = attachmentPose.rotationDegrees,
+                                        pivot = Offset(attachmentPose.pivotX, attachmentPose.pivotY),
+                                        block = drawPart
+                                    )
+                                }
+                            } else {
+                                rotate(degrees = image.rotation, pivot = center, block = drawPart)
                             }
                         }
                         drawStrokeSet(visibleFrameStrokes, setOf(layer.id))
@@ -500,6 +549,33 @@ fun ProjectEditorScreen(project: StudioProject, repository: ProjectRepository, o
                     horizontalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
                     Text("ОБЪЕКТ", color = Color.LightGray, fontSize = 10.sp)
+                    if (selectedImage.rigAttachment == null) {
+                        TextButton(
+                            onClick = {
+                                rigBindingJointId = rigJoints.firstOrNull { it.id == "left_shoulder" }?.id
+                                    ?: rigJoints.firstOrNull()?.id.orEmpty()
+                                rigPivotPreset = "top"
+                                showRigBindingDialog = true
+                            },
+                            enabled = rigJoints.isNotEmpty() && !isPlaying
+                        ) { Text("Привязать к суставу") }
+                    } else {
+                        TextButton(
+                            onClick = {
+                                val objectId = selectedImage.animationObjectId ?: return@TextButton
+                                scope.launch {
+                                    try {
+                                        withContext(Dispatchers.IO) { repository.unbindImageFromJoint(project.id, objectId) }
+                                        reload()
+                                        keyframeNotice = "Часть персонажа отвязана от скелета"
+                                    } catch (e: Exception) {
+                                        error = e.message ?: "Не удалось отвязать часть персонажа"
+                                    }
+                                }
+                            },
+                            enabled = !isPlaying
+                        ) { Text("Отвязать") }
+                    }
                     if (selectedImage.animationObjectId == null) {
                         TextButton(onClick = {
                             val frameId = currentFrame?.id ?: return@TextButton
@@ -569,6 +645,92 @@ fun ProjectEditorScreen(project: StudioProject, repository: ProjectRepository, o
                         }
                     }) { Icon(Icons.Default.Delete, "Удалить объект", tint = Color(0xFFFF8A80)) }
                 }
+            }
+            if (showRigBindingDialog && selectedImage != null) {
+                val pivot = when (rigPivotPreset) {
+                    "center" -> 0.5f to 0.5f
+                    "bottom" -> 0.5f to 1f
+                    "left" -> 0f to 0.5f
+                    "right" -> 1f to 0.5f
+                    else -> 0.5f to 0f
+                }
+                AlertDialog(
+                    onDismissRequest = { showRigBindingDialog = false; showRigJointMenu = false },
+                    title = { Text("Привязать часть персонажа") },
+                    text = {
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text("К какому суставу прикрепить изображение?")
+                            Box {
+                                TextButton(onClick = { showRigJointMenu = true }) {
+                                    Text(rigJoints.firstOrNull { it.id == rigBindingJointId }?.name ?: "Выбрать сустав")
+                                }
+                                DropdownMenu(
+                                    expanded = showRigJointMenu,
+                                    onDismissRequest = { showRigJointMenu = false }
+                                ) {
+                                    rigJoints.forEach { joint ->
+                                        DropdownMenuItem(
+                                            text = { Text(joint.name) },
+                                            onClick = { rigBindingJointId = joint.id; showRigJointMenu = false }
+                                        )
+                                    }
+                                }
+                            }
+                            Text("Точка крепления на изображении")
+                            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                                listOf("top" to "Верх", "center" to "Центр", "bottom" to "Низ", "left" to "Лево", "right" to "Право").forEach { (key, label) ->
+                                    TextButton(onClick = { rigPivotPreset = key }) {
+                                        Text(if (rigPivotPreset == key) "● $label" else label)
+                                    }
+                                }
+                            }
+                            Text(
+                                "Например: верх плеча, верх бедра, низ шеи. Для каждой части используй отдельное изображение с прозрачным фоном.",
+                                color = Color.LightGray,
+                                fontSize = 11.sp
+                            )
+                        }
+                    },
+                    confirmButton = {
+                        TextButton(
+                            enabled = rigJoints.any { it.id == rigBindingJointId },
+                            onClick = {
+                                val image = selectedImage
+                                val frameId = currentFrame?.id
+                                val joint = rigJoints.firstOrNull { it.id == rigBindingJointId }
+                                if (image != null && frameId != null && joint != null) {
+                                    showRigBindingDialog = false
+                                    scope.launch {
+                                        try {
+                                            val objectId = image.animationObjectId ?: withContext(Dispatchers.IO) {
+                                                repository.createAnimatedObject(project.id, image.id, frameId).id
+                                            }
+                                            val restAngle = RigAttachmentTransform.boneAngle(
+                                                joint.id, rigJoints,
+                                                project.format.width.toFloat(), project.format.height.toFloat()
+                                            )
+                                            withContext(Dispatchers.IO) {
+                                                repository.bindImageToJoint(
+                                                    project.id, objectId, joint.id, pivot.first, pivot.second, restAngle
+                                                )
+                                            }
+                                            reload()
+                                            selectedImageId = objectId
+                                            keyframeNotice = "Изображение привязано к суставу " + joint.name
+                                        } catch (e: Exception) {
+                                            error = e.message ?: "Не удалось привязать изображение"
+                                        }
+                                    }
+                                }
+                            }
+                        ) { Text("Привязать") }
+                    },
+                    dismissButton = {
+                        TextButton(onClick = { showRigBindingDialog = false; showRigJointMenu = false }) {
+                            Text("Отмена")
+                        }
+                    }
+                )
             }
             Spacer(Modifier.height(6.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {

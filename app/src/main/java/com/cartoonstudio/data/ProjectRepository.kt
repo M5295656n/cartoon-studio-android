@@ -533,6 +533,23 @@ class ProjectRepository(context: Context) {
     fun getImages(projectId: String, frameId: String): List<ProjectImage> {
         val result = mutableListOf<ProjectImage>()
         val db = database.readableDatabase
+        val attachments = mutableMapOf<String, RigAttachment>()
+        db.query(
+            "rig_attachments", null,
+            "animated_object_id IN (SELECT id FROM animated_objects WHERE project_id = ?)",
+            arrayOf(projectId), null, null, null
+        ).use { cursor ->
+            while (cursor.moveToNext()) {
+                val objectId = cursor.getString(cursor.getColumnIndexOrThrow("animated_object_id"))
+                attachments[objectId] = RigAttachment(
+                    animatedObjectId = objectId,
+                    jointId = cursor.getString(cursor.getColumnIndexOrThrow("joint_id")),
+                    pivotX = cursor.getFloat(cursor.getColumnIndexOrThrow("pivot_x")),
+                    pivotY = cursor.getFloat(cursor.getColumnIndexOrThrow("pivot_y")),
+                    restAngle = cursor.getFloat(cursor.getColumnIndexOrThrow("rest_angle"))
+                )
+            }
+        }
         val cursor = db.query(
             "project_images", null, "project_id = ? AND frame_id = ?",
             arrayOf(projectId, frameId), null, null, "created_at ASC"
@@ -597,7 +614,8 @@ class ProjectRepository(context: Context) {
                     width = transform.width,
                     height = transform.height,
                     rotation = transform.rotation,
-                    animationObjectId = objectId
+                    animationObjectId = objectId,
+                    rigAttachment = attachments[objectId]
                 )
             }
         }
@@ -704,6 +722,51 @@ class ProjectRepository(context: Context) {
         touchProject(projectId)
     }
 
+
+    fun bindImageToJoint(
+        projectId: String,
+        objectId: String,
+        jointId: String,
+        pivotX: Float,
+        pivotY: Float,
+        restAngle: Float
+    ) {
+        require(pivotX.isFinite() && pivotY.isFinite() && pivotX in 0f..1f && pivotY in 0f..1f) {
+            "Некорректная точка крепления"
+        }
+        require(restAngle.isFinite()) { "Некорректный угол крепления" }
+        val db = database.writableDatabase
+        check(db.rawQuery(
+            "SELECT id FROM animated_objects WHERE id = ? AND project_id = ?",
+            arrayOf(objectId, projectId)
+        ).use { it.moveToFirst() }) { "Анимируемая часть персонажа не найдена" }
+        check(db.rawQuery(
+            "SELECT id FROM rig_joints WHERE id = ? AND project_id = ?",
+            arrayOf(jointId, projectId)
+        ).use { it.moveToFirst() }) { "Сустав не найден" }
+        db.insertWithOnConflict(
+            "rig_attachments", null,
+            ContentValues().apply {
+                put("animated_object_id", objectId)
+                put("joint_id", jointId)
+                put("pivot_x", pivotX)
+                put("pivot_y", pivotY)
+                put("rest_angle", restAngle)
+                put("created_at", System.currentTimeMillis())
+            },
+            android.database.sqlite.SQLiteDatabase.CONFLICT_REPLACE
+        )
+        touchProject(projectId)
+    }
+
+    fun unbindImageFromJoint(projectId: String, objectId: String) {
+        check(database.writableDatabase.delete(
+            "rig_attachments",
+            "animated_object_id = ? AND animated_object_id IN (SELECT id FROM animated_objects WHERE project_id = ?)",
+            arrayOf(objectId, projectId)
+        ) == 1) { "Привязка не найдена" }
+        touchProject(projectId)
+    }
 
     fun getRigJoints(projectId: String): List<RigJoint> {
         val result = mutableListOf<RigJoint>()
