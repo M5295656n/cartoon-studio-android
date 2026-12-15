@@ -262,6 +262,25 @@ fun ProjectEditorScreen(project: StudioProject, repository: ProjectRepository, o
     val selectedObjectTrack = selectedImage?.animationObjectId?.let { id -> objectTracks.firstOrNull { it.id == id } }
     val selectedFrameHasKeyframe = currentFrame?.position?.let { it in selectedObjectTrack?.keyframePositions.orEmpty() } == true
 
+    fun imageContains(image: ProjectImage, point: NormalizedPoint): Boolean {
+        val attachment = image.rigAttachment ?: return ProjectImageTransform.contains(image, point)
+        val width = canvasSize.width.toFloat()
+        val height = canvasSize.height.toFloat()
+        val pose = RigAttachmentTransform.evaluate(image, attachment, rigJoints, width, height)
+            ?: return ProjectImageTransform.contains(image, point)
+        val worldX = point.x * width - pose.translateX
+        val worldY = point.y * height - pose.translateY
+        val dx = worldX - pose.pivotX
+        val dy = worldY - pose.pivotY
+        val radians = Math.toRadians(-pose.rotationDegrees.toDouble())
+        val localX = pose.pivotX + dx * kotlin.math.cos(radians).toFloat() - dy * kotlin.math.sin(radians).toFloat()
+        val localY = pose.pivotY + dx * kotlin.math.sin(radians).toFloat() + dy * kotlin.math.cos(radians).toFloat()
+        return ProjectImageTransform.contains(
+            image.copy(rotation = 0f),
+            NormalizedPoint(localX / width, localY / height)
+        )
+    }
+
     fun changeSelectedImage(transform: (ProjectImage) -> ProjectImage) {
         val frameId = currentFrame?.id ?: return
         val current = imagePreviews[frameId].orEmpty().firstOrNull { it.id == selectedImageId } ?: return
@@ -371,21 +390,21 @@ fun ProjectEditorScreen(project: StudioProject, repository: ProjectRepository, o
                         .background(Color.White, RoundedCornerShape(3.dp))
                         .border(1.dp, Color(0xFF596174), RoundedCornerShape(3.dp))
                         .onSizeChanged { canvasSize = it }
-                        .pointerInput(currentFrame?.id, objectMode, canvasSize, visibleLayerIds, unlockedLayerIds) {
+                        .pointerInput(currentFrame?.id, objectMode, canvasSize, visibleLayerIds, unlockedLayerIds, rigJoints) {
                             if (objectMode && !isPlaying) {
                                 detectTapGestures { point ->
                                     val frameId = currentFrame?.id
                                     if (frameId != null && canvasSize.width > 0 && canvasSize.height > 0) {
                                         val normalized = NormalizedPoint(point.x / canvasSize.width, point.y / canvasSize.height)
                                         val hit = imagePreviews[frameId].orEmpty().asReversed().firstOrNull {
-                                            it.layerId in unlockedLayerIds && ProjectImageTransform.contains(it, normalized)
+                                            it.layerId in unlockedLayerIds && imageContains(it, normalized)
                                         }
                                         selectedImageId = hit?.id
                                     }
                                 }
                             }
                         }
-                        .pointerInput(currentFrame?.id, selectedLayerId, brushColor, canvasSize, isPlaying, objectMode, layers) {
+                        .pointerInput(currentFrame?.id, selectedLayerId, brushColor, canvasSize, isPlaying, objectMode, layers, rigJoints) {
                             if (!isPlaying) {
                                 if (objectMode) {
                                     var activeImageId: String? = null
@@ -396,7 +415,7 @@ fun ProjectEditorScreen(project: StudioProject, repository: ProjectRepository, o
                                             if (frameId != null && canvasSize.width > 0 && canvasSize.height > 0) {
                                                 val point = NormalizedPoint(start.x / canvasSize.width, start.y / canvasSize.height)
                                                 val hit = imagePreviews[frameId].orEmpty().asReversed().firstOrNull {
-                                                    it.layerId in unlockedLayerIds && ProjectImageTransform.contains(it, point)
+                                                    it.layerId in unlockedLayerIds && imageContains(it, point)
                                                 }
                                                 activeImageId = hit?.id
                                                 selectedImageId = hit?.id
