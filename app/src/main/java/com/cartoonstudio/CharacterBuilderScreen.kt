@@ -83,6 +83,7 @@ fun CharacterBuilderScreen(
     val orderedParts = parts.sortedWith(compareBy<ProjectImage>({ layerPositions[it.layerId] ?: 0 }, { parts.indexOf(it) }))
     val visibleParts = orderedParts.filter { part -> layers.firstOrNull { it.id == part.layerId }?.visible != false }
     val latestParts = rememberUpdatedState(visibleParts)
+    val latestAllParts = rememberUpdatedState(parts)
 
     suspend fun reload() {
         layers = withContext(Dispatchers.IO) { repository.getLayers(project.id) }
@@ -265,7 +266,7 @@ fun CharacterBuilderScreen(
                                     )
                                     return@detectDragGestures
                                 }
-                                parts = latestParts.value.map { part ->
+                                parts = latestAllParts.value.map { part ->
                                     if (part.id == id) {
                                         val nx = (part.x + amount.x / size.width).coerceIn(0f, 1f - part.width)
                                         val ny = (part.y + amount.y / size.height).coerceIn(0f, 1f - part.height)
