@@ -67,7 +67,7 @@ fun RiggingScreen(project: StudioProject, repository: ProjectRepository, onBack:
             val parentY = parent.y * height
             val vx = targetX - parentX
             val vy = targetY - parentY
-            val distance = sqrt(vx, vy).coerceAtLeast(0.001f)
+            val distance = sqrt(vx * vx + vy * vy).coerceAtLeast(0.001f)
             targetX = parentX + vx / distance * fixedLength
             targetY = parentY + vy / distance * fixedLength
         }
@@ -150,8 +150,8 @@ fun RiggingScreen(project: StudioProject, repository: ProjectRepository, onBack:
                 .pointerInput(joints) {
                     detectTapGestures { point ->
                         val hitRadius = 44.dp.toPx()
-                        val hit = joints.map { joint ->
-                            joint to hypot(joint.x * size.width - point.x, joint.y * size.height - point.y)
+                        val current = latestJoints.value\n                            val hit = current.map { joint ->
+                            joint to sqrt((joint.x * size.width - point.x) * (joint.x * size.width - point.x) + (joint.y * size.height - point.y) * (joint.y * size.height - point.y))
                         }.filter { it.second <= hitRadius }.minByOrNull { it.second }?.first
                         if (hit != null) selectedId = hit.id
                     }
@@ -170,7 +170,7 @@ fun RiggingScreen(project: StudioProject, repository: ProjectRepository, onBack:
                                 selectedId = hit.id
                                 val parent = hit.parentId?.let { pid -> joints.firstOrNull { it.id == pid } }
                                 fixedBoneLength = if (editMode == RigEditMode.POSE && parent != null)
-                                    hypot((hit.x - parent.x) * size.width, (hit.y - parent.y) * size.height)
+                                    sqrt(((hit.x - parent.x) * size.width) * ((hit.x - parent.x) * size.width) + ((hit.y - parent.y) * size.height) * ((hit.y - parent.y) * size.height))
                                 else null
                             }
                         },
