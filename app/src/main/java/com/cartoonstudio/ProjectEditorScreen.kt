@@ -266,6 +266,7 @@ fun ProjectEditorScreen(project: StudioProject, repository: ProjectRepository, o
         val attachment = image.rigAttachment ?: return ProjectImageTransform.contains(image, point)
         val width = canvasSize.width.toFloat()
         val height = canvasSize.height.toFloat()
+        if (width <= 0f || height <= 0f) return false
         val pose = RigAttachmentTransform.evaluate(image, attachment, rigJoints, width, height)
             ?: return ProjectImageTransform.contains(image, point)
         val worldX = point.x * width - pose.translateX
