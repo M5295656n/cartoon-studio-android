@@ -26,6 +26,9 @@ import com.cartoonstudio.data.StudioProject
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlin.math.hypot
+
+private enum class RigEditMode { POSE, PROPORTIONS }
 
 @Composable
 fun RiggingScreen(project: StudioProject, repository: ProjectRepository, onBack: () -> Unit) {
@@ -34,11 +37,72 @@ fun RiggingScreen(project: StudioProject, repository: ProjectRepository, onBack:
     var selectedId by remember { mutableStateOf("head") }
     var notice by remember { mutableStateOf<String?>(null) }
     var loading by remember { mutableStateOf(true) }
+    var editMode by remember { mutableStateOf(RigEditMode.POSE) }
 
     suspend fun save(updated: List<RigJoint>) {
         withContext(Dispatchers.IO) { repository.saveRigJoints(project.id, updated) }
         joints = updated
-        notice = "Положение суставов сохранено"
+        notice = "Изменения сохранены"
+    }
+
+    fun descendantsOf(sourceId: String, all: List<RigJoint>): Set<String> {
+        val result = mutableSetOf<String>()
+        var frontier = setOf(sourceId)
+        while (frontier.isNotEmpty()) {
+            val next = all.filter { it.parentId in frontier && it.id !in result }.map { it.id }.toSet()
+            result.addAll(next)
+            frontier = next
+        }
+        return result
+    }
+
+    fun moveJoint(all: List<RigJoint>, id: String, dxPx: Float, dyPx: Float,
+                  width: Float, height: Float, fixedLength: Float?): List<RigJoint> {
+        val moving = all.firstOrNull { it.id == id } ?: return all
+        val parent = moving.parentId?.let { parentId -> all.firstOrNull { it.id == parentId } }
+        var targetX = moving.x * width + dxPx
+        var targetY = moving.y * height + dyPx
+        if (fixedLength != null && parent != null) {
+            val parentX = parent.x * width
+            val parentY = parent.y * height
+            val vx = targetX - parentX
+            val vy = targetY - parentY
+            val distance = hypot(vx, vy).coerceAtLeast(0.001f)
+            targetX = parentX + vx / distance * fixedLength
+            targetY = parentY + vy / distance * fixedLength
+        }
+        targetX = targetX.coerceIn(8f, width - 8f)
+        targetY = targetY.coerceIn(8f, height - 8f)
+        val actualDx = targetX - moving.x * width
+        val actualDy = targetY - moving.y * height
+        val subtree = descendantsOf(id, all)
+        return all.map { joint ->
+            when {
+                joint.id == id -> joint.copy(x = targetX / width, y = targetY / height)
+                joint.id in subtree -> joint.copy(
+                    x = (joint.x * width + actualDx).coerceIn(2f, width - 2f) / width,
+                    y = (joint.y * height + actualDy).coerceIn(2f, height - 2f) / height
+                )
+                else -> joint
+            }
+        }
+    }
+
+    fun scaleGroup(all: List<RigJoint>, anchorId: String, ids: Set<String>, factor: Float): List<RigJoint> {
+        val anchor = all.firstOrNull { it.id == anchorId } ?: return all
+        return all.map { joint ->
+            if (joint.id in ids) joint.copy(
+                x = (anchor.x + (joint.x - anchor.x) * factor).coerceIn(0.02f, 0.98f),
+                y = (anchor.y + (joint.y - anchor.y) * factor).coerceIn(0.02f, 0.98f)
+            ) else joint
+        }
+    }
+
+    fun saveChange(updated: List<RigJoint>, message: String = "Изменения сохранены") {
+        scope.launch {
+            try { save(updated); notice = message }
+            catch (e: Exception) { notice = e.message ?: "Не удалось сохранить риг" }
+        }
     }
 
     LaunchedEffect(project.id) {
@@ -62,47 +126,65 @@ fun RiggingScreen(project: StudioProject, repository: ProjectRepository, onBack:
             Text("РИГГИНГ · Михаил", color = Color.White, fontSize = 17.sp, modifier = Modifier.weight(1f))
             TextButton(onClick = onBack) { Text("К редактору") }
         }
-        Text("Перетаскивай точки суставов прямо на схеме. Связи между ними сохраняются автоматически.", color = Color.LightGray, fontSize = 12.sp)
+        Text(
+            if (editMode == RigEditMode.POSE)
+                "Режим позы: двигай суставы — длина костей сохраняется."
+            else "Режим пропорций: меняй длину костей и форму скелета.",
+            color = Color.LightGray, fontSize = 12.sp
+        )
+        SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
+            SegmentedButton(
+                selected = editMode == RigEditMode.POSE,
+                onClick = { editMode = RigEditMode.POSE },
+                shape = SegmentedButtonDefaults.itemShape(0, 2)
+            ) { Text("Поза") }
+            SegmentedButton(
+                selected = editMode == RigEditMode.PROPORTIONS,
+                onClick = { editMode = RigEditMode.PROPORTIONS },
+                shape = SegmentedButtonDefaults.itemShape(1, 2)
+            ) { Text("Пропорции") }
+        }
         Canvas(
-            Modifier.fillMaxWidth().height(390.dp).background(Color(0xFF242A38), RoundedCornerShape(12.dp))
-                .pointerInput(Unit) {
+            Modifier.fillMaxWidth().height(420.dp)
+                .background(Color(0xFF242A38), RoundedCornerShape(12.dp))
+                .pointerInput(joints) {
                     detectTapGestures { point ->
-                        val hit = joints.minByOrNull {
-                            val dx = it.x * size.width - point.x
-                            val dy = it.y * size.height - point.y
-                            dx * dx + dy * dy
-                        }
+                        val hitRadius = 44.dp.toPx()
+                        val hit = joints.map { joint ->
+                            joint to hypot(joint.x * size.width - point.x, joint.y * size.height - point.y)
+                        }.filter { it.second <= hitRadius }.minByOrNull { it.second }?.first
                         if (hit != null) selectedId = hit.id
                     }
                 }
-                .pointerInput(joints) {
+                .pointerInput(joints, editMode) {
                     var activeId: String? = null
+                    var fixedBoneLength: Float? = null
                     detectDragGestures(
                         onDragStart = { point ->
-                            activeId = joints.minByOrNull {
-                                val dx = it.x * size.width - point.x
-                                val dy = it.y * size.height - point.y
-                                dx * dx + dy * dy
-                            }?.id
-                            activeId?.let { selectedId = it }
+                            val hitRadius = 48.dp.toPx()
+                            val hit = joints.map { joint ->
+                                joint to hypot(joint.x * size.width - point.x, joint.y * size.height - point.y)
+                            }.filter { it.second <= hitRadius }.minByOrNull { it.second }?.first
+                            activeId = hit?.id
+                            if (hit != null) {
+                                selectedId = hit.id
+                                val parent = hit.parentId?.let { pid -> joints.firstOrNull { it.id == pid } }
+                                fixedBoneLength = if (editMode == RigEditMode.POSE && parent != null)
+                                    hypot((hit.x - parent.x) * size.width, (hit.y - parent.y) * size.height)
+                                else null
+                            }
                         },
                         onDrag = { change, amount ->
                             val id = activeId ?: return@detectDragGestures
                             change.consume()
-                            joints = joints.map { joint ->
-                                if (joint.id == id) joint.copy(
-                                    x = (joint.x + amount.x / size.width).coerceIn(0.02f, 0.98f),
-                                    y = (joint.y + amount.y / size.height).coerceIn(0.02f, 0.98f)
-                                ) else joint
-                            }
+                            joints = moveJoint(joints, id, amount.x, amount.y, size.width.toFloat(), size.height.toFloat(), fixedBoneLength)
                         },
                         onDragEnd = {
-                            val updated = joints
-                            scope.launch {
-                                try { save(updated) } catch (e: Exception) { notice = e.message ?: "Не удалось сохранить риг" }
-                            }
+                            if (activeId != null) saveChange(joints)
                             activeId = null
-                        }
+                            fixedBoneLength = null
+                        },
+                        onDragCancel = { activeId = null; fixedBoneLength = null }
                     )
                 }
         ) {
@@ -110,16 +192,16 @@ fun RiggingScreen(project: StudioProject, repository: ProjectRepository, onBack:
             joints.forEach { joint ->
                 val parent = joint.parentId?.let { byId[it] }
                 if (parent != null) drawLine(
-                    color = Color(0xFF8B7CFF),
+                    color = if (joint.id == selectedId || parent.id == selectedId) Color(0xFFFFC857) else Color(0xFF8B7CFF),
                     start = Offset(parent.x * size.width, parent.y * size.height),
                     end = Offset(joint.x * size.width, joint.y * size.height),
-                    strokeWidth = 5f
+                    strokeWidth = if (joint.id == selectedId || parent.id == selectedId) 7f else 5f
                 )
             }
             joints.forEach { joint ->
                 val point = Offset(joint.x * size.width, joint.y * size.height)
-                drawCircle(if (joint.id == selectedId) Color(0xFFFFC857) else Color.White, radius = if (joint.id == selectedId) 11f else 7f, center = point)
-                drawCircle(Color(0xFF30284F), radius = 3f, center = point)
+                drawCircle(if (joint.id == selectedId) Color(0xFFFFC857) else Color.White, radius = if (joint.id == selectedId) 13f else 9f, center = point)
+                drawCircle(Color(0xFF30284F), radius = 4f, center = point)
             }
         }
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -127,6 +209,50 @@ fun RiggingScreen(project: StudioProject, repository: ProjectRepository, onBack:
             Text(selected?.name ?: "не выбран", color = Color(0xFFFFC857))
             Spacer(Modifier.weight(1f))
             Text("${joints.size} точек", color = Color.LightGray, fontSize = 11.sp)
+        }
+        if (editMode == RigEditMode.PROPORTIONS && joints.isNotEmpty()) {
+            Text("Быстрая настройка пропорций", color = Color.White, fontSize = 14.sp)
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+                OutlinedButton(onClick = {
+                    val root = joints.first { it.id == "root" }
+                    val updated = joints.map { j ->
+                        if (j.id != "root") j.copy(y = (root.y + (j.y - root.y) * 0.95f).coerceIn(0.02f, 0.98f)) else j
+                    }
+                    joints = updated; saveChange(updated, "Рост скелета уменьшен")
+                }, modifier = Modifier.weight(1f)) { Text("Рост −") }
+                OutlinedButton(onClick = {
+                    val root = joints.first { it.id == "root" }
+                    val updated = joints.map { j ->
+                        if (j.id != "root") j.copy(y = (root.y + (j.y - root.y) * 1.05f).coerceIn(0.02f, 0.98f)) else j
+                    }
+                    joints = updated; saveChange(updated, "Рост скелета увеличен")
+                }, modifier = Modifier.weight(1f)) { Text("Рост +") }
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+                OutlinedButton(onClick = {
+                    val updated = scaleGroup(joints, "left_shoulder", setOf("left_elbow", "left_wrist"), 0.95f)
+                        .let { scaleGroup(it, "right_shoulder", setOf("right_elbow", "right_wrist"), 0.95f) }
+                    joints = updated; saveChange(updated, "Руки укорочены")
+                }, modifier = Modifier.weight(1f)) { Text("Руки −") }
+                OutlinedButton(onClick = {
+                    val updated = scaleGroup(joints, "left_shoulder", setOf("left_elbow", "left_wrist"), 1.05f)
+                        .let { scaleGroup(it, "right_shoulder", setOf("right_elbow", "right_wrist"), 1.05f) }
+                    joints = updated; saveChange(updated, "Руки удлинены")
+                }, modifier = Modifier.weight(1f)) { Text("Руки +") }
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+                OutlinedButton(onClick = {
+                    val updated = scaleGroup(joints, "left_hip", setOf("left_knee", "left_ankle"), 0.95f)
+                        .let { scaleGroup(it, "right_hip", setOf("right_knee", "right_ankle"), 0.95f) }
+                    joints = updated; saveChange(updated, "Ноги укорочены")
+                }, modifier = Modifier.weight(1f)) { Text("Ноги −") }
+                OutlinedButton(onClick = {
+                    val updated = scaleGroup(joints, "left_hip", setOf("left_knee", "left_ankle"), 1.05f)
+                        .let { scaleGroup(it, "right_hip", setOf("right_knee", "right_ankle"), 1.05f) }
+                    joints = updated; saveChange(updated, "Ноги удлинены")
+                }, modifier = Modifier.weight(1f)) { Text("Ноги +") }
+            }
+            Text("Можно также перетаскивать отдельные суставы в режиме пропорций.", color = Color.LightGray, fontSize = 11.sp)
         }
         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
             joints.forEach { joint ->
@@ -144,10 +270,10 @@ fun RiggingScreen(project: StudioProject, repository: ProjectRepository, onBack:
         }
         OutlinedButton(
             onClick = {
-                scope.launch {
-                    try { save(RigSkeletonDefaults.forProject(project.id)); selectedId = "head" }
-                    catch (e: Exception) { notice = e.message ?: "Не удалось восстановить скелет" }
-                }
+                val defaults = RigSkeletonDefaults.forProject(project.id)
+                joints = defaults
+                selectedId = "head"
+                saveChange(defaults, "Базовый скелет восстановлен")
             },
             modifier = Modifier.fillMaxWidth()
         ) {
