@@ -43,6 +43,10 @@ import kotlinx.coroutines.withContext
 private enum class HomeTab { PROJECTS, CHARACTERS }
 
 class MainActivity : ComponentActivity() {
+    companion object {
+        @Volatile private var crashHandlerInstalled = false
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         installCrashReportHandler()
@@ -53,6 +57,8 @@ class MainActivity : ComponentActivity() {
     private fun crashReportFile(): File = File(filesDir, "last_crash_report.txt")
 
     private fun installCrashReportHandler() {
+        if (crashHandlerInstalled) return
+        crashHandlerInstalled = true
         val previousHandler = Thread.getDefaultUncaughtExceptionHandler()
         Thread.setDefaultUncaughtExceptionHandler { thread, throwable ->
             try {
