@@ -358,7 +358,7 @@ fun CartoonStudioApp() {
                         onAssistantExport = { project ->
                             assistantContextTarget = project
                             val safeName = project.name.replace(Regex("[\\\\/:*?\"<>|]"), "_").take(60)
-                            assistantContextExportLauncher.launch("\${safeName.ifBlank { "project" }}-chatgpt-context.json")
+                            assistantContextExportLauncher.launch("${safeName.ifBlank { "project" }}-chatgpt-context.json")
                         },
                         onAssistantImport = { project ->
                             assistantCommandTargetId = project.id
@@ -388,9 +388,9 @@ fun CartoonStudioApp() {
                         verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(8.dp)
                     ) {
                         Text("Проект: $targetName")
-                        Text("Будет выполнено: \${changeSet.commands.size} команд")
+                        Text("Будет выполнено: ${changeSet.commands.size} команд")
                         changeSet.commands.forEachIndexed { index, command ->
-                            Text("\${index + 1}. \${command.description}", color = Color.LightGray)
+                            Text("${index + 1}. ${command.description}", color = Color.LightGray)
                         }
                         if (validation != null && !validation.isValid) {
                             Text("Применение запрещено:", color = MaterialTheme.colorScheme.error)
