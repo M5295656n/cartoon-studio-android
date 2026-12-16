@@ -772,6 +772,7 @@ class ProjectRepository(context: Context) {
             image.x.isFinite() && image.y.isFinite() &&
                 image.width.isFinite() && image.height.isFinite() && image.rotation.isFinite() &&
                 image.opacity.isFinite() && image.opacity in 0f..1f &&
+                image.glowIntensity.isFinite() && image.glowIntensity in 0f..1f &&
                 image.width in 0.02f..1f && image.height in 0.02f..1f &&
                 image.x >= 0f && image.y >= 0f &&
                 image.x + image.width <= 1.0001f && image.y + image.height <= 1.0001f
