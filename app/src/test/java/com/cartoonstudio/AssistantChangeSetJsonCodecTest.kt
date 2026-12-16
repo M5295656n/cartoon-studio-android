@@ -58,6 +58,33 @@ class AssistantChangeSetJsonCodecTest {
     }
 
     @Test
+    fun encodesMetadataOnlyProjectContext() {
+        val context = com.cartoonstudio.data.AssistantProjectContext(
+            projectId = "project-1",
+            revision = 42L,
+            projectName = "Ночной дом",
+            mode = "TWO_D",
+            frameFormat = "LANDSCAPE",
+            frameWidth = 1920,
+            frameHeight = 1080,
+            frameRate = 24,
+            maxFramePosition = 120,
+            scenes = listOf(
+                com.cartoonstudio.data.AssistantSceneSummary("scene-1", "Ночная улица", 0, 121)
+            ),
+            layers = listOf(
+                com.cartoonstudio.data.AssistantLayerSummary("layer-1", "Дом", 0, true)
+            )
+        )
+        val json = AssistantChangeSetJsonCodec.encodeProjectContext(context)
+        org.junit.Assert.assertTrue(json.contains("\"protocol\":\"cartoon-studio-project-context\""))
+        org.junit.Assert.assertTrue(json.contains("\"projectName\":\"Ночной дом\""))
+        org.junit.Assert.assertTrue(json.contains("\"frameRate\":24"))
+        org.junit.Assert.assertFalse(json.contains("file_path"))
+        org.junit.Assert.assertFalse(json.contains("/data/user/"))
+    }
+
+    @Test
     fun rejectsEmptyOversizedAndMalformedPayloads() {
         assertThrows(IllegalArgumentException::class.java) {
             AssistantChangeSetJsonCodec.decode("{")
