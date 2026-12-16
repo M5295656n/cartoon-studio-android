@@ -224,7 +224,7 @@ class ProjectPackageImporter(context: Context) {
             while (iterator.hasNext()) {
                 val row = iterator.next()
                 val values = jsonToValues(row, maps, assets)
-                remapForeignKeys(table, values, maps, newProjectId)
+                remapForeignKeys(table, values, maps, newProjectId, assets)
                 try {
                     db.insertOrThrow(table, null, values)
                     iterator.remove()
@@ -246,7 +246,8 @@ class ProjectPackageImporter(context: Context) {
         table: String,
         values: ContentValues,
         maps: Map<String, Map<String, String>>,
-        projectId: String
+        projectId: String,
+        assets: Map<String, String>
     ) {
         if (table in setOf(
                 "project_scenes", "project_layers", "animation_frames", "canvas_strokes",
@@ -305,7 +306,7 @@ class ProjectPackageImporter(context: Context) {
         }
         if (table == "project_images" || table == "animated_objects") {
             val path = values.getAsString("file_path") ?: error("В архиве отсутствует ссылка на ресурс")
-            values.put("file_path", assets.get(path) ?: error("Не найден ресурс, используемый проектом"))
+            values.put("file_path", assets[path] ?: error("Не найден ресурс, используемый проектом"))
         }
     }
 
