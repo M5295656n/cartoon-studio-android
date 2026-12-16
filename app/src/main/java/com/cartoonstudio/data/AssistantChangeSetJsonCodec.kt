@@ -35,6 +35,53 @@ object AssistantChangeSetJsonCodec {
         return result
     }
 
+    fun encodeProjectContext(context: AssistantProjectContext): String {
+        require(context.schemaVersion == AssistantCommandProtocol.SCHEMA_VERSION) {
+            "Неподдерживаемая версия контекста проекта"
+        }
+        require(context.scenes.size <= 500 && context.layers.size <= 500) {
+            "Слишком много сцен или слоёв для передачи"
+        }
+        val root = JsonObject().apply {
+            addProperty("protocol", "cartoon-studio-project-context")
+            addProperty("schemaVersion", context.schemaVersion)
+            addProperty("projectId", context.projectId)
+            addProperty("revision", context.revision)
+            addProperty("projectName", context.projectName)
+            addProperty("mode", context.mode)
+            addProperty("frameFormat", context.frameFormat)
+            addProperty("frameWidth", context.frameWidth)
+            addProperty("frameHeight", context.frameHeight)
+            addProperty("frameRate", context.frameRate)
+            addProperty("maxFramePosition", context.maxFramePosition)
+            add("scenes", JsonArray().apply {
+                context.scenes.forEach { scene ->
+                    add(JsonObject().apply {
+                        addProperty("id", scene.id)
+                        addProperty("name", scene.name)
+                        addProperty("position", scene.position)
+                        addProperty("frameCount", scene.frameCount)
+                    })
+                }
+            })
+            add("layers", JsonArray().apply {
+                context.layers.forEach { layer ->
+                    add(JsonObject().apply {
+                        addProperty("id", layer.id)
+                        addProperty("name", layer.name)
+                        addProperty("position", layer.position)
+                        addProperty("visible", layer.visible)
+                    })
+                }
+            })
+        }
+        val result = root.toString()
+        require(result.toByteArray(StandardCharsets.UTF_8).size <= MAX_JSON_BYTES) {
+            "Контекст проекта превышает допустимый размер"
+        }
+        return result
+    }
+
     fun decode(json: String): AssistantChangeSet {
         require(json.toByteArray(StandardCharsets.UTF_8).size <= MAX_JSON_BYTES) {
             "JSON-пакет превышает допустимый размер"
