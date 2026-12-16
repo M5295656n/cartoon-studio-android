@@ -115,7 +115,7 @@ internal class ProjectDatabase(context: Context) :
                 opacity REAL NOT NULL DEFAULT 1,
                 display_name TEXT NOT NULL DEFAULT '',
                 glow_enabled INTEGER NOT NULL DEFAULT 0,
-                glow_color INTEGER NOT NULL DEFAULT 4290545751,
+                glow_color INTEGER NOT NULL DEFAULT 4294953047,
                 glow_intensity REAL NOT NULL DEFAULT 0.8,
                 glow_radius REAL NOT NULL DEFAULT 0.08,
                 created_at INTEGER NOT NULL,
@@ -137,7 +137,7 @@ internal class ProjectDatabase(context: Context) :
                 file_path TEXT NOT NULL,
                 display_name TEXT NOT NULL DEFAULT '',
                 glow_enabled INTEGER NOT NULL DEFAULT 0,
-                glow_color INTEGER NOT NULL DEFAULT 4290545751,
+                glow_color INTEGER NOT NULL DEFAULT 4294953047,
                 glow_intensity REAL NOT NULL DEFAULT 0.8,
                 glow_radius REAL NOT NULL DEFAULT 0.08,
                 created_at INTEGER NOT NULL,
@@ -284,11 +284,11 @@ internal class ProjectDatabase(context: Context) :
         }
         if (oldVersion < 16) {
             db.execSQL("ALTER TABLE project_images ADD COLUMN glow_enabled INTEGER NOT NULL DEFAULT 0")
-            db.execSQL("ALTER TABLE project_images ADD COLUMN glow_color INTEGER NOT NULL DEFAULT 4290545751")
+            db.execSQL("ALTER TABLE project_images ADD COLUMN glow_color INTEGER NOT NULL DEFAULT 4294953047")
             db.execSQL("ALTER TABLE project_images ADD COLUMN glow_intensity REAL NOT NULL DEFAULT 0.8")
             db.execSQL("ALTER TABLE project_images ADD COLUMN glow_radius REAL NOT NULL DEFAULT 0.08")
             db.execSQL("ALTER TABLE animated_objects ADD COLUMN glow_enabled INTEGER NOT NULL DEFAULT 0")
-            db.execSQL("ALTER TABLE animated_objects ADD COLUMN glow_color INTEGER NOT NULL DEFAULT 4290545751")
+            db.execSQL("ALTER TABLE animated_objects ADD COLUMN glow_color INTEGER NOT NULL DEFAULT 4294953047")
             db.execSQL("ALTER TABLE animated_objects ADD COLUMN glow_intensity REAL NOT NULL DEFAULT 0.8")
             db.execSQL("ALTER TABLE animated_objects ADD COLUMN glow_radius REAL NOT NULL DEFAULT 0.08")
             db.execSQL("ALTER TABLE image_keyframes ADD COLUMN glow_intensity REAL NOT NULL DEFAULT 0.8")
