@@ -305,7 +305,7 @@ class ProjectPackageImporter(context: Context) {
         }
         if (table == "project_images" || table == "animated_objects") {
             val path = values.getAsString("file_path") ?: error("В архиве отсутствует ссылка на ресурс")
-            values.put("file_path", assets[path] ?: error("Не найден ресурс, используемый проектом"))
+            values.put("file_path", assets.get(path) ?: error("Не найден ресурс, используемый проектом"))
         }
     }
 
