@@ -16,7 +16,10 @@ class AssistantChangeSetValidatorTest {
         layerIds = setOf("layer-1"),
         frameRate = 24,
         maxFramePosition = 240,
-        sceneFrameCounts = mapOf("scene-1" to 241)
+        sceneFrameCounts = mapOf("scene-1" to 241),
+        imageSceneIds = mapOf("image-1" to "scene-1"),
+        imageFramePositions = mapOf("image-1" to 0),
+        imageIdsWithMasks = setOf("image-1")
     )
 
     @Test
@@ -105,6 +108,54 @@ class AssistantChangeSetValidatorTest {
         assertFalse(result.isValid)
         assertTrue(result.errors.any { it.contains("длительности выбранной сцены") })
         assertTrue(result.errors.any { it.contains("сокращать") })
+    }
+
+
+    @Test
+    fun acceptsMaskedImageGlowAnimationWithinSceneDuration() {
+        val changeSet = AssistantChangeSet(
+            projectId = "project-1",
+            expectedRevision = 7L,
+            commands = listOf(
+                AssistantCommand.AnimateImageGlow(
+                    imageId = "image-1",
+                    sceneId = "scene-1",
+                    startFramePosition = 0,
+                    endFramePosition = 120,
+                    targetIntensity = 0.9f,
+                    glowColor = 0xFFFFB45AL,
+                    glowRadius = 0.08f
+                )
+            )
+        )
+        assertTrue(AssistantChangeSetValidator.validate(changeSet, snapshot).isValid)
+    }
+
+    @Test
+    fun rejectsGlowAnimationWithoutMaskOrOutsideScene() {
+        val changeSet = AssistantChangeSet(
+            projectId = "project-1",
+            expectedRevision = 7L,
+            commands = listOf(
+                AssistantCommand.AnimateImageGlow(
+                    imageId = "foreign-image",
+                    sceneId = "scene-1",
+                    startFramePosition = 0,
+                    endFramePosition = 999,
+                    targetIntensity = 1.5f,
+                    glowColor = 0x1FFFFFFFFL,
+                    glowRadius = 0.5f
+                )
+            )
+        )
+        val result = AssistantChangeSetValidator.validate(changeSet, snapshot)
+        assertFalse(result.isValid)
+        assertTrue(result.errors.any { it.contains("изображение") })
+        assertTrue(result.errors.any { it.contains("маску") })
+        assertTrue(result.errors.any { it.contains("диапазон кадров") })
+        assertTrue(result.errors.any { it.contains("интенсивность") })
+        assertTrue(result.errors.any { it.contains("цвет") })
+        assertTrue(result.errors.any { it.contains("радиус") })
     }
 
     @Test
