@@ -18,5 +18,6 @@ data class ProjectImage(
     val glowEnabled: Boolean = false,
     val glowColor: Long = 0xFFFFC857L,
     val glowIntensity: Float = 0.8f,
-    val glowRadius: Float = 0.08f
+    val glowRadius: Float = 0.08f,
+    val glowMask: String = ""
 )
