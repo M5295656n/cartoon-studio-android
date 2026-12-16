@@ -1,0 +1,143 @@
+package com.cartoonstudio.data
+
+/**
+ * Versioned, preview-first command contract for changes prepared by an assistant.
+ *
+ * This layer deliberately validates commands without touching SQLite. A later
+ * application service must show the validated diff and require user approval
+ * before applying a whole change set in one transaction.
+ */
+object AssistantCommandProtocol {
+    const val SCHEMA_VERSION = 1
+    const val MAX_COMMANDS = 100
+    const val MAX_SCENE_NAME_LENGTH = 80
+}
+
+data class AssistantProjectSnapshot(
+    val projectId: String,
+    val revision: Long,
+    val sceneIds: Set<String>,
+    val layerIds: Set<String>,
+    val frameRate: Int,
+    val maxFramePosition: Int
+)
+
+data class AssistantChangeSet(
+    val schemaVersion: Int = AssistantCommandProtocol.SCHEMA_VERSION,
+    val projectId: String,
+    val expectedRevision: Long,
+    val commands: List<AssistantCommand>
+)
+
+sealed interface AssistantCommand {
+    val description: String
+
+    data class CreateScene(
+        val sceneId: String,
+        val name: String,
+        val position: Int
+    ) : AssistantCommand {
+        override val description: String = "Создать сцену «${name.trim()}»"
+    }
+
+    data class SetLayerVisibility(
+        val layerId: String,
+        val visible: Boolean
+    ) : AssistantCommand {
+        override val description: String =
+            if (visible) "Показать слой" else "Скрыть слой"
+    }
+
+    data class SetCameraKeyframe(
+        val sceneId: String,
+        val framePosition: Int,
+        val centerX: Float,
+        val centerY: Float,
+        val zoom: Float,
+        val rotation: Float = 0f
+    ) : AssistantCommand {
+        override val description: String =
+            "Изменить положение камеры на кадре $framePosition"
+    }
+}
+
+data class AssistantValidationResult(
+    val errors: List<String>
+) {
+    val isValid: Boolean get() = errors.isEmpty()
+}
+
+/** Pure validation only: this function never writes to the project database. */
+object AssistantChangeSetValidator {
+    fun validate(
+        changeSet: AssistantChangeSet,
+        snapshot: AssistantProjectSnapshot
+    ): AssistantValidationResult {
+        val errors = mutableListOf<String>()
+
+        if (changeSet.schemaVersion != AssistantCommandProtocol.SCHEMA_VERSION) {
+            errors += "Неподдерживаемая версия командного пакета"
+        }
+        if (changeSet.projectId.isBlank() || changeSet.projectId != snapshot.projectId) {
+            errors += "Пакет предназначен для другого проекта"
+        }
+        if (changeSet.expectedRevision != snapshot.revision) {
+            errors += "Проект изменился после подготовки команд. Нужно обновить пакет"
+        }
+        if (changeSet.commands.isEmpty()) errors += "Пакет не содержит изменений"
+        if (changeSet.commands.size > AssistantCommandProtocol.MAX_COMMANDS) {
+            errors += "Слишком много команд в одном пакете"
+        }
+        if (snapshot.frameRate !in 12..60) errors += "Некорректная частота кадров проекта"
+        if (snapshot.maxFramePosition < 0) errors += "Некорректная длительность проекта"
+
+        val createdSceneIds = mutableSetOf<String>()
+        val cameraKeys = mutableSetOf<Pair<String, Int>>()
+
+        changeSet.commands.forEachIndexed { index, command ->
+            val prefix = "Команда ${index + 1}: "
+            when (command) {
+                is AssistantCommand.CreateScene -> {
+                    if (command.sceneId.isBlank()) errors += prefix + "не указан ID новой сцены"
+                    if (command.sceneId in snapshot.sceneIds || !createdSceneIds.add(command.sceneId)) {
+                        errors += prefix + "ID сцены уже используется"
+                    }
+                    if (command.name.isBlank() || command.name.trim().length > AssistantCommandProtocol.MAX_SCENE_NAME_LENGTH) {
+                        errors += prefix + "название сцены должно содержать от 1 до 80 символов"
+                    }
+                    if (command.position !in 0..(snapshot.sceneIds.size + createdSceneIds.size - 1).coerceAtLeast(0)) {
+                        errors += prefix + "недопустимая позиция сцены"
+                    }
+                }
+                is AssistantCommand.SetLayerVisibility -> {
+                    if (command.layerId !in snapshot.layerIds) {
+                        errors += prefix + "слой не принадлежит выбранному проекту"
+                    }
+                }
+                is AssistantCommand.SetCameraKeyframe -> {
+                    if (command.sceneId !in snapshot.sceneIds && command.sceneId !in createdSceneIds) {
+                        errors += prefix + "сцена не принадлежит выбранному проекту"
+                    }
+                    if (command.framePosition !in 0..snapshot.maxFramePosition) {
+                        errors += prefix + "кадр находится за пределами длительности проекта"
+                    }
+                    if (!command.centerX.isFinite() || command.centerX !in 0f..1f ||
+                        !command.centerY.isFinite() || command.centerY !in 0f..1f) {
+                        errors += prefix + "координаты камеры должны быть в диапазоне от 0 до 1"
+                    }
+                    if (!command.zoom.isFinite() || command.zoom !in 1f..8f) {
+                        errors += prefix + "масштаб камеры должен быть от 1 до 8"
+                    }
+                    if (!command.rotation.isFinite() || command.rotation !in -360f..360f) {
+                        errors += prefix + "поворот камеры должен быть от -360 до 360 градусов"
+                    }
+                    if (!cameraKeys.add(command.sceneId to command.framePosition)) {
+                        errors += prefix + "для этой сцены уже задан ключ камеры на этом кадре"
+                    }
+                }
+            }
+        }
+
+        return AssistantValidationResult(errors.distinct())
+    }
+}
