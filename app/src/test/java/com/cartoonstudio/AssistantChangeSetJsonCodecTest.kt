@@ -85,6 +85,23 @@ class AssistantChangeSetJsonCodecTest {
     }
 
     @Test
+    fun rejectsDuplicateKeysTrailingCommasAndInvalidEscapes() {
+        val json = AssistantChangeSetJsonCodec.encode(sample)
+        assertThrows(IllegalArgumentException::class.java) {
+            AssistantChangeSetJsonCodec.decode(json.replace(
+                "\"projectId\":\"project-1\"",
+                "\"projectId\":\"project-1\",\"projectId\":\"other\""
+            ))
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            AssistantChangeSetJsonCodec.decode(json.replace("\"commands\":[", "\"commands\":[,"))
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            AssistantChangeSetJsonCodec.decode(json.replace("Ночная улица", "Ночная\\qулица"))
+        }
+    }
+
+    @Test
     fun rejectsEmptyOversizedAndMalformedPayloads() {
         assertThrows(IllegalArgumentException::class.java) {
             AssistantChangeSetJsonCodec.decode("{")
