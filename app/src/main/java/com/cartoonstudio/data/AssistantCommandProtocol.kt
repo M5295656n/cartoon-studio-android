@@ -141,3 +141,36 @@ object AssistantChangeSetValidator {
         return AssistantValidationResult(errors.distinct())
     }
 }
+
+data class AssistantSceneSummary(
+    val id: String,
+    val name: String,
+    val position: Int,
+    val frameCount: Int
+)
+
+data class AssistantLayerSummary(
+    val id: String,
+    val name: String,
+    val position: Int,
+    val visible: Boolean
+)
+
+/**
+ * Shareable, metadata-only project description. Artwork files and local paths
+ * are intentionally excluded from the assistant context.
+ */
+data class AssistantProjectContext(
+    val schemaVersion: Int = AssistantCommandProtocol.SCHEMA_VERSION,
+    val projectId: String,
+    val revision: Long,
+    val projectName: String,
+    val mode: String,
+    val frameFormat: String,
+    val frameWidth: Int,
+    val frameHeight: Int,
+    val frameRate: Int,
+    val maxFramePosition: Int,
+    val scenes: List<AssistantSceneSummary>,
+    val layers: List<AssistantLayerSummary>
+)
