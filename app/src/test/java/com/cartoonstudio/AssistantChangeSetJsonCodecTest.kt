@@ -78,7 +78,7 @@ class AssistantChangeSetJsonCodecTest {
                 com.cartoonstudio.data.AssistantLayerSummary("layer-1", "Дом", 0, true)
             ),
             images = listOf(
-                com.cartoonstudio.data.AssistantImageSummary("image-1", "Дом.png", "Дом", "scene-1", 0, true)
+                com.cartoonstudio.data.AssistantImageSummary("image-1", "C:/private/Дом.png", "Дом", "scene-1", 0, true)
             )
         )
         val json = AssistantChangeSetJsonCodec.encodeProjectContext(context)
@@ -87,6 +87,8 @@ class AssistantChangeSetJsonCodecTest {
         org.junit.Assert.assertTrue(json.contains("\"frameRate\":24"))
         org.junit.Assert.assertTrue(json.contains("\"hasGlowMask\":true"))
         org.junit.Assert.assertTrue(json.contains("\"images\":["))
+        org.junit.Assert.assertTrue(json.contains("Дом.png"))
+        org.junit.Assert.assertFalse(json.contains("C:/private"))
         org.junit.Assert.assertFalse(json.contains("file_path"))
         org.junit.Assert.assertFalse(json.contains("/data/user/"))
     }
