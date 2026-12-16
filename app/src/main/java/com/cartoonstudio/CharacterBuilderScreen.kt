@@ -257,7 +257,7 @@ fun CharacterBuilderScreen(
             val canvasWidth = minOf(maxWidth, 440.dp * canvasRatio)
             val canvasHeight = canvasWidth / canvasRatio
             Canvas(
-                Modifier.width(canvasWidth).height(canvasHeight).align(Alignment.CenterHorizontally)
+                Modifier.width(canvasWidth).height(canvasHeight).align(Alignment.Center)
                     .background(Color(0xFF242A38), RoundedCornerShape(12.dp))
                     .graphicsLayer { scaleX = canvasZoom; scaleY = canvasZoom; translationX = canvasPan.x; translationY = canvasPan.y }
                     .pointerInput(Unit) {
