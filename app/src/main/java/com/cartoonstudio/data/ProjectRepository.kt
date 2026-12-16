@@ -103,24 +103,28 @@ class ProjectRepository(context: Context) {
 
     fun normalizeDefaultLayerNames(projectId: String) {
         val layers = getLayers(projectId)
-        val used = layers.map { it.name.trim().lowercase() }.toMutableSet()
-        val seen = mutableSetOf<String>()
+        val genericName = Regex("^слой \\d+$")
+        val usedCustomNames = layers
+            .filterNot { genericName.matches(it.name.trim().lowercase()) }
+            .map { it.name.trim().lowercase() }
+            .toMutableSet()
         val db = database.writableDatabase
         db.beginTransaction()
         try {
+            var number = 1
             layers.forEach { layer ->
-                val key = layer.name.trim().lowercase()
-                if (Regex("^слой \\d+$").matches(key) && !seen.add(key)) {
-                    var number = 1
+                if (genericName.matches(layer.name.trim().lowercase())) {
                     var candidate = "Слой $number"
-                    while (candidate.lowercase() in used) {
+                    while (candidate.lowercase() in usedCustomNames) {
                         number++
                         candidate = "Слой $number"
                     }
-                    db.update("project_layers", ContentValues().apply { put("name", candidate) },
-                        "id = ? AND project_id = ?", arrayOf(layer.id, projectId))
-                    used += candidate.lowercase()
-                    seen += candidate.lowercase()
+                    if (layer.name != candidate) {
+                        db.update("project_layers", ContentValues().apply { put("name", candidate) },
+                            "id = ? AND project_id = ?", arrayOf(layer.id, projectId))
+                    }
+                    usedCustomNames += candidate.lowercase()
+                    number++
                 }
             }
             layers.forEachIndexed { index, layer ->
