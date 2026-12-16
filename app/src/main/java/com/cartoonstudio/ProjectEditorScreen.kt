@@ -79,7 +79,24 @@ private fun decodeProjectImage(path: String): android.graphics.Bitmap? {
     })
 }
 
-private fun createGlowPreview(path: String, color: Long, radiusFraction: Float): Bitmap? {
+private fun parseGlowMask(encoded: String): List<Pair<Float, List<NormalizedPoint>>> =
+    encoded.split("|").mapNotNull { stroke ->
+        val parts = stroke.split("@", limit = 2)
+        if (parts.size != 2) return@mapNotNull null
+        val brush = parts[0].toFloatOrNull()?.coerceIn(0.01f, 0.25f) ?: return@mapNotNull null
+        val points = parts[1].split(";").mapNotNull { pair ->
+            val xy = pair.split(",")
+            if (xy.size != 2) null else {
+                val x = xy[0].toFloatOrNull()
+                val y = xy[1].toFloatOrNull()
+                if (x == null || y == null || !x.isFinite() || !y.isFinite()) null
+                else NormalizedPoint(x.coerceIn(0f, 1f), y.coerceIn(0f, 1f))
+            }
+        }
+        if (points.size < 2) null else brush to points
+    }
+
+private fun createGlowPreview(path: String, color: Long, radiusFraction: Float, glowMask: String): Bitmap? {
     var source: Bitmap? = null
     var output: Bitmap? = null
     return try {
@@ -96,7 +113,28 @@ private fun createGlowPreview(path: String, color: Long, radiusFraction: Float):
             maskFilter = BlurMaskFilter(radius, BlurMaskFilter.Blur.NORMAL)
             colorFilter = PorterDuffColorFilter(color.toInt(), PorterDuff.Mode.SRC_IN)
         }
-        canvas.drawBitmap(source, padding.toFloat(), padding.toFloat(), paint)
+        if (glowMask.isBlank()) {
+            canvas.drawBitmap(source, padding.toFloat(), padding.toFloat(), paint)
+        } else {
+            parseGlowMask(glowMask).forEach { (brushFraction, points) ->
+                val maskPath = android.graphics.Path()
+                points.forEachIndexed { index, point ->
+                    val x = padding + point.x * source.width
+                    val y = padding + point.y * source.height
+                    if (index == 0) maskPath.moveTo(x, y) else maskPath.lineTo(x, y)
+                }
+                val maskPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    this.color = android.graphics.Color.WHITE
+                    style = Paint.Style.STROKE
+                    strokeCap = Paint.Cap.ROUND
+                    strokeJoin = Paint.Join.ROUND
+                    strokeWidth = (minOf(source.width, source.height) * brushFraction).coerceAtLeast(2f)
+                    maskFilter = BlurMaskFilter(radius, BlurMaskFilter.Blur.NORMAL)
+                    colorFilter = PorterDuffColorFilter(color.toInt(), PorterDuff.Mode.SRC_IN)
+                }
+                canvas.drawPath(maskPath, maskPaint)
+            }
+        }
         output
     } catch (_: OutOfMemoryError) {
         output?.takeUnless { it.isRecycled }?.recycle()
@@ -110,7 +148,7 @@ private fun createGlowPreview(path: String, color: Long, radiusFraction: Float):
 }
 
 private fun glowCacheKey(image: ProjectImage): String =
-    image.id + "|" + image.filePath + "|" + image.glowColor + "|" + image.glowRadius
+    image.id + "|" + image.filePath + "|" + image.glowColor + "|" + image.glowRadius + "|" + image.glowMask
 
 private val EditorBackground = Color(0xFF10131B)
 private val EditorPanel = Color(0xFF1B2130)
@@ -166,6 +204,9 @@ fun ProjectEditorScreen(project: StudioProject, repository: ProjectRepository, o
     var keyframeNotice by remember { mutableStateOf<String?>(null) }
     var decodedImages by remember { mutableStateOf<Map<String, ImageBitmap>>(emptyMap()) }
     var glowPreviews by remember { mutableStateOf<Map<String, ImageBitmap>>(emptyMap()) }
+    var glowMaskMode by remember { mutableStateOf(false) }
+    var glowMaskDraft by remember { mutableStateOf<List<NormalizedPoint>>(emptyList()) }
+    var glowMaskBrush by remember { mutableFloatStateOf(0.06f) }
     val context = LocalContext.current
     var frameIndex by remember { mutableIntStateOf(0) }
     var playbackPosition by remember { mutableFloatStateOf(0f) }
@@ -299,7 +340,7 @@ fun ProjectEditorScreen(project: StudioProject, repository: ProjectRepository, o
             buildMap {
                 glowTargets.forEach { image ->
                     try {
-                        val preview = createGlowPreview(image.filePath, image.glowColor, image.glowRadius)
+                        val preview = createGlowPreview(image.filePath, image.glowColor, image.glowRadius, image.glowMask)
                         if (preview != null) put(glowCacheKey(image), preview.asImageBitmap())
                     } catch (_: OutOfMemoryError) {
                         // Keep the original image editable even if the device cannot
