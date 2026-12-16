@@ -19,7 +19,8 @@ data class AssistantProjectSnapshot(
     val sceneIds: Set<String>,
     val layerIds: Set<String>,
     val frameRate: Int,
-    val maxFramePosition: Int
+    val maxFramePosition: Int,
+    val sceneFrameCounts: Map<String, Int> = emptyMap()
 )
 
 data class AssistantChangeSet(
@@ -46,6 +47,13 @@ sealed interface AssistantCommand {
     ) : AssistantCommand {
         override val description: String =
             if (visible) "Показать слой" else "Скрыть слой"
+    }
+
+    data class EnsureSceneFrameCount(
+        val sceneId: String,
+        val frameCount: Int
+    ) : AssistantCommand {
+        override val description: String = "Подготовить ${frameCount} кадров для сцены"
     }
 
     data class SetCameraKeyframe(
@@ -92,7 +100,14 @@ object AssistantChangeSetValidator {
         if (snapshot.maxFramePosition < 0) errors += "Некорректная длительность проекта"
 
         val createdSceneIds = mutableSetOf<String>()
+        val effectiveFrameCounts = snapshot.sceneFrameCounts.toMutableMap()
+        snapshot.sceneIds.forEach { sceneId ->
+            if (!effectiveFrameCounts.containsKey(sceneId)) {
+                effectiveFrameCounts[sceneId] = snapshot.maxFramePosition + 1
+            }
+        }
         val cameraKeys = mutableSetOf<Pair<String, Int>>()
+        val frameCountCommands = mutableSetOf<String>()
 
         changeSet.commands.forEachIndexed { index, command ->
             val prefix = "Команда ${index + 1}: "
@@ -108,18 +123,36 @@ object AssistantChangeSetValidator {
                     if (command.position !in 0..(snapshot.sceneIds.size + createdSceneIds.size - 1).coerceAtLeast(0)) {
                         errors += prefix + "недопустимая позиция сцены"
                     }
+                    effectiveFrameCounts[command.sceneId] = 1
                 }
                 is AssistantCommand.SetLayerVisibility -> {
                     if (command.layerId !in snapshot.layerIds) {
                         errors += prefix + "слой не принадлежит выбранному проекту"
                     }
                 }
+                is AssistantCommand.EnsureSceneFrameCount -> {
+                    if (command.sceneId !in snapshot.sceneIds && command.sceneId !in createdSceneIds) {
+                        errors += prefix + "сцена не принадлежит выбранному проекту"
+                    }
+                    if (command.frameCount !in 1..3600) {
+                        errors += prefix + "длительность сцены должна быть от 1 до 3600 кадров"
+                    }
+                    val currentCount = effectiveFrameCounts[command.sceneId] ?: 0
+                    if (command.frameCount < currentCount) {
+                        errors += prefix + "команда не может сокращать существующую сцену"
+                    }
+                    if (!frameCountCommands.add(command.sceneId)) {
+                        errors += prefix + "длительность этой сцены уже задана в пакете"
+                    }
+                    effectiveFrameCounts[command.sceneId] = maxOf(currentCount, command.frameCount)
+                }
                 is AssistantCommand.SetCameraKeyframe -> {
                     if (command.sceneId !in snapshot.sceneIds && command.sceneId !in createdSceneIds) {
                         errors += prefix + "сцена не принадлежит выбранному проекту"
                     }
-                    if (command.framePosition !in 0..snapshot.maxFramePosition) {
-                        errors += prefix + "кадр находится за пределами длительности проекта"
+                    val availableFrames = effectiveFrameCounts[command.sceneId] ?: 0
+                    if (command.framePosition !in 0 until availableFrames) {
+                        errors += prefix + "кадр находится за пределами длительности выбранной сцены"
                     }
                     if (!command.centerX.isFinite() || command.centerX !in 0f..1f ||
                         !command.centerY.isFinite() || command.centerY !in 0f..1f) {
