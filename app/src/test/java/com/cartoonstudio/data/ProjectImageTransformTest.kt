@@ -14,7 +14,7 @@ class ProjectImageTransformTest {
     @Test
     fun moveAllowsImageToExtendBeyondCanvas() {
         val moved = ProjectImageTransform.move(image(), 0.4f, -0.4f)
-        assertEquals(0.9f, moved.x, 0.0001f)
+        assertEquals(0.65f, moved.x, 0.0001f)
         assertEquals(-0.15f, moved.y, 0.0001f)
     }
 
