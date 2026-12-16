@@ -10,6 +10,7 @@ import android.os.Handler
 import android.os.Looper
 import java.io.File
 import java.io.FileOutputStream
+import java.io.ByteArrayOutputStream
 import java.io.OutputStreamWriter
 import java.io.PrintWriter
 import androidx.activity.ComponentActivity
@@ -35,6 +36,10 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
+import com.cartoonstudio.data.AssistantChangeSet
+import com.cartoonstudio.data.AssistantChangeSetJsonCodec
+import com.cartoonstudio.data.AssistantUndoToken
 import com.cartoonstudio.data.FrameFormat
 import com.cartoonstudio.data.ProjectMode
 import com.cartoonstudio.data.ProjectRepository
@@ -128,6 +133,79 @@ fun CartoonStudioApp() {
     var errorMessage by remember { mutableStateOf<String?>(null) }
     var exportTarget by remember { mutableStateOf<StudioProject?>(null) }
     var pendingImportUri by remember { mutableStateOf<Uri?>(null) }
+    var assistantContextTarget by remember { mutableStateOf<StudioProject?>(null) }
+    var assistantCommandTargetId by remember { mutableStateOf<String?>(null) }
+    var assistantChangeSet by remember { mutableStateOf<AssistantChangeSet?>(null) }
+    var assistantValidation by remember { mutableStateOf<com.cartoonstudio.data.AssistantValidationResult?>(null) }
+    var assistantUndoToken by remember { mutableStateOf<AssistantUndoToken?>(null) }
+    var showAssistantUndo by remember { mutableStateOf(false) }
+    val assistantCommandLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        val targetId = assistantCommandTargetId
+        assistantCommandTargetId = null
+        if (uri != null && targetId != null) {
+            scope.launch {
+                try {
+                    val json = withContext(Dispatchers.IO) {
+                        val input = context.contentResolver.openInputStream(uri)
+                            ?: error("Не удалось открыть файл команд")
+                        input.use { stream ->
+                            val output = ByteArrayOutputStream()
+                            val buffer = ByteArray(8192)
+                            var total = 0
+                            while (true) {
+                                val count = stream.read(buffer)
+                                if (count < 0) break
+                                total += count
+                                require(total <= AssistantChangeSetJsonCodec.MAX_JSON_BYTES) {
+                                    "Файл команд превышает допустимый размер 256 КБ"
+                                }
+                                output.write(buffer, 0, count)
+                            }
+                            output.toString(Charsets.UTF_8.name())
+                        }
+                    }
+                    val decoded = AssistantChangeSetJsonCodec.decode(json)
+                    require(decoded.projectId == targetId) {
+                        "Командный файл относится к другому проекту"
+                    }
+                    val validation = withContext(Dispatchers.IO) {
+                        repository.validateAssistantChangeSet(decoded)
+                    }
+                    assistantChangeSet = decoded
+                    assistantValidation = validation
+                } catch (error: Exception) {
+                    errorMessage = error.message ?: "Не удалось прочитать команды ChatGPT"
+                }
+            }
+        }
+    }
+    val assistantContextExportLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/json")
+    ) { uri ->
+        val target = assistantContextTarget
+        assistantContextTarget = null
+        if (uri != null && target != null) {
+            scope.launch {
+                try {
+                    val json = withContext(Dispatchers.IO) {
+                        AssistantChangeSetJsonCodec.encodeProjectContext(
+                            repository.getAssistantProjectContext(target.id)
+                        )
+                    }
+                    withContext(Dispatchers.IO) {
+                        val output = context.contentResolver.openOutputStream(uri)
+                            ?: error("Не удалось открыть файл для сохранения")
+                        output.use { it.write(json.toByteArray(Charsets.UTF_8)) }
+                    }
+                    Toast.makeText(context, "Контекст проекта сохранён. Прикрепи JSON-файл к чату ChatGPT.", Toast.LENGTH_LONG).show()
+                } catch (error: Exception) {
+                    errorMessage = error.message ?: "Не удалось подготовить контекст ChatGPT"
+                }
+            }
+        }
+    }
     val importLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument()
     ) { uri -> pendingImportUri = uri }
@@ -278,6 +356,15 @@ fun CartoonStudioApp() {
                             val safeName = project.name.replace(Regex("[\\\\/:*?\"<>|]"), "_").take(60)
                             exportLauncher.launch("${safeName.ifBlank { "project" }}.cartoonproject")
                         },
+                        onAssistantExport = { project ->
+                            assistantContextTarget = project
+                            val safeName = project.name.replace(Regex("[\\\\/:*?\"<>|]"), "_").take(60)
+                            assistantContextExportLauncher.launch("${safeName.ifBlank { "project" }}-chatgpt-context.json")
+                        },
+                        onAssistantImport = { project ->
+                            assistantCommandTargetId = project.id
+                            assistantCommandLauncher.launch(arrayOf("application/json", "text/*"))
+                        },
                         onImport = { importLauncher.launch(arrayOf("application/zip", "application/octet-stream")) },
                         onDelete = { project ->
                             scope.launch {
@@ -290,6 +377,89 @@ fun CartoonStudioApp() {
                     )
                 }
             }
+        }
+        assistantChangeSet?.let { changeSet ->
+            val validation = assistantValidation
+            val targetName = projects.firstOrNull { it.id == changeSet.projectId }?.name ?: "Неизвестный проект"
+            androidx.compose.material3.AlertDialog(
+                onDismissRequest = { assistantChangeSet = null; assistantValidation = null },
+                title = { Text("Проверка команд ChatGPT") },
+                text = {
+                    androidx.compose.foundation.layout.Column(
+                        verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text("Проект: $targetName")
+                        Text("Будет выполнено: ${changeSet.commands.size} команд")
+                        changeSet.commands.forEachIndexed { index, command ->
+                            Text("${index + 1}. ${command.description}", color = Color.LightGray)
+                        }
+                        if (validation != null && !validation.isValid) {
+                            Text("Применение запрещено:", color = MaterialTheme.colorScheme.error)
+                            validation.errors.forEach { Text("• $it", color = MaterialTheme.colorScheme.error) }
+                        } else {
+                            Text("Команды проверены. Изменения будут внесены одной транзакцией; при ошибке база откатит весь пакет.", color = Color(0xFF9ED9B0))
+                        }
+                    }
+                },
+                confirmButton = {
+                    androidx.compose.material3.TextButton(
+                        enabled = validation?.isValid == true,
+                        onClick = {
+                            val approved = changeSet
+                            assistantChangeSet = null
+                            assistantValidation = null
+                            scope.launch {
+                                try {
+                                    val token = withContext(Dispatchers.IO) {
+                                        repository.applyAssistantChangeSet(approved)
+                                    }
+                                    assistantUndoToken = token
+                                    showAssistantUndo = true
+                                    reloadProjects()
+                                    Toast.makeText(context, "Команды ChatGPT применены", Toast.LENGTH_LONG).show()
+                                } catch (error: Exception) {
+                                    errorMessage = error.message ?: "Не удалось применить команды"
+                                }
+                            }
+                        }
+                    ) { Text("Применить изменения") }
+                },
+                dismissButton = {
+                    androidx.compose.material3.TextButton(onClick = {
+                        assistantChangeSet = null
+                        assistantValidation = null
+                    }) { Text("Отмена") }
+                }
+            )
+        }
+        if (showAssistantUndo) {
+            androidx.compose.material3.AlertDialog(
+                onDismissRequest = { showAssistantUndo = false; assistantUndoToken = null },
+                title = { Text("Изменения применены") },
+                text = { Text("Пакет применён. Можно сразу отменить его, если после применения проект ещё не редактировался.") },
+                confirmButton = {
+                    androidx.compose.material3.TextButton(onClick = {
+                        val token = assistantUndoToken
+                        showAssistantUndo = false
+                        assistantUndoToken = null
+                        if (token != null) scope.launch {
+                            try {
+                                withContext(Dispatchers.IO) { repository.undoAssistantChangeSet(token) }
+                                reloadProjects()
+                                Toast.makeText(context, "Изменения отменены", Toast.LENGTH_LONG).show()
+                            } catch (error: Exception) {
+                                errorMessage = error.message ?: "Не удалось отменить изменения"
+                            }
+                        }
+                    }) { Text("Отменить изменения") }
+                },
+                dismissButton = {
+                    androidx.compose.material3.TextButton(onClick = {
+                        showAssistantUndo = false
+                        assistantUndoToken = null
+                    }) { Text("Оставить") }
+                }
+            )
         }
         pendingImportUri?.let { uri ->
             androidx.compose.material3.AlertDialog(

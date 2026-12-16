@@ -217,6 +217,7 @@ class ProjectRepository(context: Context) {
             db.update("projects", ContentValues().apply {
                 put("name", "Персонаж · $clean"); put("character_name", clean); put("updated_at", now)
             }, "id = ?", arrayOf(projectId))
+            touchProject(projectId)
             db.setTransactionSuccessful()
         } finally { db.endTransaction() }
     }
@@ -230,6 +231,400 @@ class ProjectRepository(context: Context) {
         db.delete("character_library", "id = ?", arrayOf(characterId))
         check(db.delete("projects", "id = ? AND workspace_type = 'CHARACTER'", arrayOf(projectId)) == 1) {
             "Рабочая область персонажа не найдена"
+        }
+    }
+
+    /**
+     * Exports only editable project metadata needed for assistant planning.
+     * No artwork, filesystem paths, strokes, or private asset contents are included.
+     */
+    fun getAssistantProjectContext(projectId: String): AssistantProjectContext {
+        val project = getById(projectId) ?: error("Проект не найден")
+        val snapshot = getAssistantSnapshot(projectId)
+        val scenes = getScenes(projectId).map { scene ->
+            AssistantSceneSummary(
+                id = scene.id,
+                name = scene.name,
+                position = scene.position,
+                frameCount = getFrames(projectId, scene.id).size
+            )
+        }
+        val layers = getLayers(projectId).map { layer ->
+            AssistantLayerSummary(
+                id = layer.id,
+                name = layer.name,
+                position = layer.position,
+                visible = layer.visible
+            )
+        }
+        val images = mutableListOf<AssistantImageSummary>()
+        database.readableDatabase.rawQuery(
+            """SELECT i.id, i.display_name, l.name, s.id, f.position, i.glow_mask
+               FROM project_images i
+               INNER JOIN project_layers l ON l.id = i.layer_id
+               INNER JOIN animation_frames f ON f.id = i.frame_id
+               INNER JOIN project_scenes s ON s.id = f.scene_id
+               WHERE i.project_id = ?
+               ORDER BY s.position ASC, f.position ASC, i.created_at ASC""".trimIndent(),
+            arrayOf(projectId)
+        ).use { cursor ->
+            while (cursor.moveToNext()) {
+                images += AssistantImageSummary(
+                    id = cursor.getString(0),
+                    displayName = cursor.getString(1)
+                        .substringAfterLast('/')
+                        .substringAfterLast('\\')
+                        .ifBlank { "Изображение ${images.size + 1}" },
+                    layerName = cursor.getString(2),
+                    sceneId = cursor.getString(3),
+                    framePosition = cursor.getInt(4),
+                    hasGlowMask = !cursor.getString(5).isNullOrBlank()
+                )
+            }
+        }
+        return AssistantProjectContext(
+            projectId = project.id,
+            revision = snapshot.revision,
+            projectName = project.name,
+            mode = project.mode.name,
+            frameFormat = project.format.name,
+            frameWidth = project.format.width,
+            frameHeight = project.format.height,
+            frameRate = project.frameRate,
+            maxFramePosition = snapshot.maxFramePosition,
+            scenes = scenes,
+            layers = layers,
+            images = images
+        )
+    }
+
+    /**
+     * Builds a read-only, minimal project snapshot for assistant command validation.
+     * The project updated_at value is used as the revision token; all repository
+     * mutations update this value through touchProject().
+     */
+    fun getAssistantSnapshot(projectId: String): AssistantProjectSnapshot {
+        val db = database.readableDatabase
+        val project = db.query(
+            "projects",
+            arrayOf("id", "updated_at", "frame_rate"),
+            "id = ? AND workspace_type = 'PROJECT'",
+            arrayOf(projectId),
+            null,
+            null,
+            null
+        ).use { cursor ->
+            check(cursor.moveToFirst()) { "Проект не найден" }
+            Triple(cursor.getString(0), cursor.getLong(1), cursor.getInt(2))
+        }
+
+        val sceneIds = linkedSetOf<String>()
+        db.query(
+            "project_scenes",
+            arrayOf("id"),
+            "project_id = ?",
+            arrayOf(projectId),
+            null,
+            null,
+            "position ASC"
+        ).use { cursor ->
+            while (cursor.moveToNext()) sceneIds += cursor.getString(0)
+        }
+
+        val layerIds = linkedSetOf<String>()
+        db.query(
+            "project_layers",
+            arrayOf("id"),
+            "project_id = ?",
+            arrayOf(projectId),
+            null,
+            null,
+            "position ASC"
+        ).use { cursor ->
+            while (cursor.moveToNext()) layerIds += cursor.getString(0)
+        }
+
+        val maxFramePosition = db.rawQuery(
+            "SELECT MAX(position) FROM animation_frames WHERE project_id = ?",
+            arrayOf(projectId)
+        ).use { cursor ->
+            if (cursor.moveToFirst() && !cursor.isNull(0)) cursor.getInt(0) else 0
+        }
+        val sceneFrameCounts = linkedMapOf<String, Int>()
+        sceneIds.forEach { sceneFrameCounts[it] = 0 }
+        val imageSceneIds = linkedMapOf<String, String>()
+        val imageFramePositions = linkedMapOf<String, Int>()
+        val imageIdsWithMasks = linkedSetOf<String>()
+        db.rawQuery(
+            """SELECT i.id, f.scene_id, f.position, i.glow_mask
+               FROM project_images i
+               INNER JOIN animation_frames f ON f.id = i.frame_id
+               WHERE i.project_id = ?""".trimIndent(),
+            arrayOf(projectId)
+        ).use { cursor ->
+            while (cursor.moveToNext()) {
+                val imageId = cursor.getString(0)
+                imageSceneIds[imageId] = cursor.getString(1)
+                imageFramePositions[imageId] = cursor.getInt(2)
+                if (!cursor.getString(3).isNullOrBlank()) imageIdsWithMasks += imageId
+            }
+        }
+        db.rawQuery(
+            "SELECT scene_id, MAX(position) FROM animation_frames WHERE project_id = ? AND scene_id IS NOT NULL GROUP BY scene_id",
+            arrayOf(projectId)
+        ).use { cursor ->
+            while (cursor.moveToNext()) {
+                sceneFrameCounts[cursor.getString(0)] = if (cursor.isNull(1)) 0 else cursor.getInt(1) + 1
+            }
+        }
+
+        return AssistantProjectSnapshot(
+            projectId = project.first,
+            revision = project.second,
+            sceneIds = sceneIds,
+            layerIds = layerIds,
+            frameRate = project.third,
+            maxFramePosition = maxFramePosition,
+            sceneFrameCounts = sceneFrameCounts,
+            imageSceneIds = imageSceneIds,
+            imageFramePositions = imageFramePositions,
+            imageIdsWithMasks = imageIdsWithMasks
+        )
+    }
+
+    fun validateAssistantChangeSet(changeSet: AssistantChangeSet): AssistantValidationResult {
+        return AssistantChangeSetValidator.validate(changeSet, getAssistantSnapshot(changeSet.projectId))
+    }
+
+    /**
+     * Applies one approved batch atomically. Validation is repeated inside the
+     * write transaction so a stale preview can never be applied.
+     */
+    fun applyAssistantChangeSet(changeSet: AssistantChangeSet): AssistantUndoToken {
+        val db = database.writableDatabase
+        db.beginTransaction()
+        try {
+            val snapshot = getAssistantSnapshot(changeSet.projectId)
+            val validation = AssistantChangeSetValidator.validate(changeSet, snapshot)
+            require(validation.isValid) { validation.errors.joinToString("\\n") }
+
+            val createdSceneIds = mutableListOf<String>()
+            val createdFrameIds = mutableListOf<String>()
+            val convertedImages = mutableListOf<ProjectImage>()
+            val previousLayerVisibility = linkedMapOf<String, Boolean>()
+            val previousCameraKeyframes = mutableListOf<CameraKeyframe>()
+            val changedCameraKeys = mutableListOf<Pair<String, Int>>()
+
+            changeSet.commands.forEach { command ->
+                when (command) {
+                    is AssistantCommand.CreateScene -> {
+                        db.execSQL(
+                            "UPDATE project_scenes SET position = position + 1 WHERE project_id = ? AND position >= ?",
+                            arrayOf(changeSet.projectId, command.position)
+                        )
+                        val now = System.currentTimeMillis()
+                        val scene = ProjectScene(
+                            command.sceneId, changeSet.projectId, command.name.trim(),
+                            command.position, now, now
+                        )
+                        db.insertOrThrow("project_scenes", null, scene.toValues())
+                        db.insertOrThrow(
+                            "animation_frames", null,
+                            AnimationFrame(UUID.randomUUID().toString(), changeSet.projectId, "Кадр 1", 0, scene.id).toValues()
+                        )
+                        createdSceneIds += scene.id
+                    }
+                    is AssistantCommand.EnsureSceneFrameCount -> {
+                        val lastPosition = db.rawQuery(
+                            "SELECT MAX(position) FROM animation_frames WHERE project_id = ? AND scene_id = ?",
+                            arrayOf(changeSet.projectId, command.sceneId)
+                        ).use { cursor ->
+                            if (cursor.moveToFirst() && !cursor.isNull(0)) cursor.getInt(0) else -1
+                        }
+                        for (position in (lastPosition + 1) until command.frameCount) {
+                            val frameId = UUID.randomUUID().toString()
+                            db.insertOrThrow(
+                                "animation_frames", null,
+                                AnimationFrame(
+                                    frameId, changeSet.projectId, "Кадр ${position + 1}", position, command.sceneId
+                                ).toValues()
+                            )
+                            createdFrameIds += frameId
+                        }
+                    }
+                    is AssistantCommand.AnimateImageGlow -> {
+                        fun frameIdAt(position: Int): String = db.query(
+                            "animation_frames", arrayOf("id"),
+                            "project_id = ? AND scene_id = ? AND position = ?",
+                            arrayOf(changeSet.projectId, command.sceneId, position.toString()),
+                            null, null, null
+                        ).use { cursor ->
+                            check(cursor.moveToFirst()) { "Кадр для анимации свечения не найден" }
+                            cursor.getString(0)
+                        }
+                        val startFrameId = frameIdAt(command.startFramePosition)
+                        val endFrameId = frameIdAt(command.endFramePosition)
+                        val image = getImages(changeSet.projectId, startFrameId)
+                            .firstOrNull { it.id == command.imageId }
+                            ?: error("Изображение для свечения больше не найдено")
+                        require(image.glowMask.isNotBlank()) { "Для свечения окна сначала создай маску изображения" }
+                        check(db.query(
+                            "animated_objects", arrayOf("id"), "id = ? AND project_id = ?",
+                            arrayOf(image.id, changeSet.projectId), null, null, null
+                        ).use { !it.moveToFirst() }) { "ID изображения уже используется анимируемым объектом" }
+                        db.insertOrThrow("animated_objects", null, ContentValues().apply {
+                            put("id", image.id); put("project_id", changeSet.projectId)
+                            put("layer_id", image.layerId); put("file_path", image.filePath)
+                            put("display_name", image.displayName)
+                            put("glow_enabled", 1); put("glow_color", command.glowColor)
+                            put("glow_intensity", command.targetIntensity)
+                            put("glow_radius", command.glowRadius); put("glow_mask", image.glowMask)
+                            put("created_at", System.currentTimeMillis())
+                        })
+                        fun insertGlowKeyframe(frameId: String, intensity: Float) {
+                            db.insertOrThrow("image_keyframes", null, ContentValues().apply {
+                                put("id", UUID.randomUUID().toString())
+                                put("animated_object_id", image.id); put("frame_id", frameId)
+                                put("x", image.x); put("y", image.y); put("width", image.width)
+                                put("height", image.height); put("rotation", image.rotation)
+                                put("opacity", image.opacity); put("glow_intensity", intensity)
+                                put("created_at", System.currentTimeMillis())
+                            })
+                        }
+                        insertGlowKeyframe(startFrameId, 0f)
+                        insertGlowKeyframe(endFrameId, command.targetIntensity)
+                        check(db.delete(
+                            "project_images", "id = ? AND project_id = ?",
+                            arrayOf(image.id, changeSet.projectId)
+                        ) == 1) { "Не удалось преобразовать изображение в анимируемый объект" }
+                        convertedImages += image
+                    }
+                    is AssistantCommand.SetLayerVisibility -> {
+                        val current = db.query(
+                            "project_layers", arrayOf("is_visible"),
+                            "id = ? AND project_id = ?",
+                            arrayOf(command.layerId, changeSet.projectId), null, null, null
+                        ).use { cursor ->
+                            check(cursor.moveToFirst()) { "Слой больше не принадлежит проекту" }
+                            cursor.getInt(0) == 1
+                        }
+                        if (!previousLayerVisibility.containsKey(command.layerId)) {
+                            previousLayerVisibility[command.layerId] = current
+                        }
+                        check(db.update(
+                            "project_layers",
+                            ContentValues().apply { put("is_visible", if (command.visible) 1 else 0) },
+                            "id = ? AND project_id = ?", arrayOf(command.layerId, changeSet.projectId)
+                        ) == 1) { "Не удалось изменить видимость слоя" }
+                    }
+                    is AssistantCommand.SetCameraKeyframe -> {
+                        changedCameraKeys += command.sceneId to command.framePosition
+                        val previous = getCameraKeyframes(changeSet.projectId, command.sceneId)
+                            .firstOrNull { it.framePosition == command.framePosition }
+                        if (previous != null) previousCameraKeyframes += previous
+                        val keyframe = CameraKeyframe(
+                            id = previous?.id ?: UUID.randomUUID().toString(),
+                            projectId = changeSet.projectId,
+                            sceneId = command.sceneId,
+                            framePosition = command.framePosition,
+                            centerX = command.centerX,
+                            centerY = command.centerY,
+                            zoom = command.zoom,
+                            rotation = command.rotation
+                        )
+                        keyframe.validate()
+                        db.insertWithOnConflict(
+                            "camera_keyframes", null,
+                            ContentValues().apply {
+                                put("id", keyframe.id); put("project_id", keyframe.projectId)
+                                put("scene_id", keyframe.sceneId); put("frame_position", keyframe.framePosition)
+                                put("center_x", keyframe.centerX); put("center_y", keyframe.centerY)
+                                put("zoom", keyframe.zoom); put("rotation", keyframe.rotation)
+                            }, android.database.sqlite.SQLiteDatabase.CONFLICT_REPLACE
+                        )
+                    }
+                }
+            }
+            touchProject(changeSet.projectId)
+            db.setTransactionSuccessful()
+            val appliedRevision = getAssistantSnapshot(changeSet.projectId).revision
+            return AssistantUndoToken(
+                projectId = changeSet.projectId,
+                appliedRevision = appliedRevision,
+                createdSceneIds = createdSceneIds,
+                createdFrameIds = createdFrameIds,
+                convertedImages = convertedImages,
+                previousLayerVisibility = previousLayerVisibility,
+                changedCameraKeys = changedCameraKeys,
+                previousCameraKeyframes = previousCameraKeyframes
+            )
+        } finally {
+            db.endTransaction()
+        }
+    }
+
+    /** Reverts the last assistant batch only while no later project edit exists. */
+    fun undoAssistantChangeSet(token: AssistantUndoToken) {
+        val db = database.writableDatabase
+        db.beginTransaction()
+        try {
+            val current = getAssistantSnapshot(token.projectId)
+            check(current.revision == token.appliedRevision) {
+                "После применения команд проект уже изменился. Отмена небезопасна."
+            }
+            token.convertedImages.asReversed().forEach { image ->
+                db.delete("animated_objects", "id = ? AND project_id = ?", arrayOf(image.id, token.projectId))
+                db.insertOrThrow("project_images", null, ContentValues().apply {
+                    put("id", image.id); put("project_id", image.projectId); put("layer_id", image.layerId)
+                    put("frame_id", image.frameId); put("file_path", image.filePath)
+                    put("x", image.x); put("y", image.y); put("width", image.width); put("height", image.height)
+                    put("rotation", image.rotation); put("opacity", image.opacity)
+                    put("display_name", image.displayName)
+                    put("glow_enabled", if (image.glowEnabled) 1 else 0)
+                    put("glow_color", image.glowColor); put("glow_intensity", image.glowIntensity)
+                    put("glow_radius", image.glowRadius); put("glow_mask", image.glowMask)
+                    put("created_at", System.currentTimeMillis())
+                })
+            }
+            token.createdFrameIds.asReversed().forEach { frameId ->
+                db.delete("animation_frames", "id = ? AND project_id = ?", arrayOf(frameId, token.projectId))
+            }
+            token.createdSceneIds.asReversed().forEach { sceneId ->
+                db.delete("project_scenes", "id = ? AND project_id = ?", arrayOf(sceneId, token.projectId))
+            }
+            token.previousLayerVisibility.forEach { (layerId, visible) ->
+                check(db.update(
+                    "project_layers",
+                    ContentValues().apply { put("is_visible", if (visible) 1 else 0) },
+                    "id = ? AND project_id = ?", arrayOf(layerId, token.projectId)
+                ) == 1) { "Слой для отмены больше не найден" }
+            }
+            token.changedCameraKeys.forEach { (sceneId, framePosition) ->
+                db.delete(
+                    "camera_keyframes",
+                    "project_id = ? AND scene_id = ? AND frame_position = ?",
+                    arrayOf(token.projectId, sceneId, framePosition.toString())
+                )
+            }
+            token.previousCameraKeyframes.forEach { keyframe ->
+                db.insertWithOnConflict(
+                    "camera_keyframes", null,
+                    ContentValues().apply {
+                        put("id", keyframe.id); put("project_id", keyframe.projectId)
+                        put("scene_id", keyframe.sceneId); put("frame_position", keyframe.framePosition)
+                        put("center_x", keyframe.centerX); put("center_y", keyframe.centerY)
+                        put("zoom", keyframe.zoom); put("rotation", keyframe.rotation)
+                    }, android.database.sqlite.SQLiteDatabase.CONFLICT_REPLACE
+                )
+            }
+            db.execSQL(
+                "UPDATE project_scenes SET position = (SELECT COUNT(*) FROM project_scenes s2 WHERE s2.project_id = project_scenes.project_id AND s2.position < project_scenes.position) WHERE project_id = ?",
+                arrayOf(token.projectId)
+            )
+            touchProject(token.projectId)
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
         }
     }
 
@@ -291,12 +686,15 @@ class ProjectRepository(context: Context) {
             "character_library", ContentValues().apply { put("name", cleanName); put("updated_at", System.currentTimeMillis()) },
             "project_id = ?", arrayOf(projectId)
         )
+        touchProject(projectId)
     }
 
-    fun rename(id: String, newName: String) {        val cleanName = newName.trim()
+    fun rename(id: String, newName: String) {
+        val cleanName = newName.trim()
         require(cleanName.isNotEmpty()) { "Название проекта не может быть пустым" }
-        val values = ContentValues().apply { put("name", cleanName); put("updated_at", System.currentTimeMillis()) }
+        val values = ContentValues().apply { put("name", cleanName) }
         check(database.writableDatabase.update("projects", values, "id = ?", arrayOf(id)) == 1) { "Проект не найден" }
+        touchProject(id)
     }
 
     fun duplicate(id: String): StudioProject {
@@ -313,7 +711,7 @@ class ProjectRepository(context: Context) {
 
     fun markOpened(id: String): StudioProject {
         val now = System.currentTimeMillis()
-        val values = ContentValues().apply { put("last_opened_at", now); put("updated_at", now) }
+        val values = ContentValues().apply { put("last_opened_at", now) }
         check(database.writableDatabase.update("projects", values, "id = ?", arrayOf(id)) == 1) { "Проект не найден" }
         return getById(id) ?: error("Не удалось открыть проект")
     }
@@ -389,16 +787,19 @@ class ProjectRepository(context: Context) {
         require(clean.isNotEmpty()) { "Название слоя не может быть пустым" }
         val values = ContentValues().apply { put("name", clean) }
         check(database.writableDatabase.update("project_layers", values, "id = ?", arrayOf(layerId)) == 1) { "Слой не найден" }
+        touchProjectForLayer(layerId)
     }
 
     fun setLayerVisibility(layerId: String, visible: Boolean) {
         val values = ContentValues().apply { put("is_visible", if (visible) 1 else 0) }
         check(database.writableDatabase.update("project_layers", values, "id = ?", arrayOf(layerId)) == 1) { "Слой не найден" }
+        touchProjectForLayer(layerId)
     }
 
     fun setLayerLocked(layerId: String, locked: Boolean) {
         val values = ContentValues().apply { put("is_locked", if (locked) 1 else 0) }
         check(database.writableDatabase.update("project_layers", values, "id = ?", arrayOf(layerId)) == 1) { "Слой не найден" }
+        touchProjectForLayer(layerId)
     }
 
     fun moveImageToLayer(projectId: String, imageId: String, layerId: String) {
@@ -667,6 +1068,7 @@ class ProjectRepository(context: Context) {
         check(database.writableDatabase.update("projects", values, "id = ?", arrayOf(projectId)) == 1) {
             "Проект не найден"
         }
+        touchProject(projectId)
     }
 
     fun moveFrame(projectId: String, frameId: String, direction: Int) {
@@ -1240,8 +1642,22 @@ class ProjectRepository(context: Context) {
         touchProject(projectId)
     }
 
+    private fun touchProjectForLayer(layerId: String) {
+        val projectId = database.readableDatabase.query(
+            "project_layers", arrayOf("project_id"), "id = ?", arrayOf(layerId), null, null, null
+        ).use { cursor ->
+            check(cursor.moveToFirst()) { "Слой не найден" }
+            cursor.getString(0)
+        }
+        touchProject(projectId)
+    }
+
     private fun touchProject(id: String) {
-        database.writableDatabase.update("projects", ContentValues().apply { put("updated_at", System.currentTimeMillis()) }, "id = ?", arrayOf(id))
+        val now = System.currentTimeMillis()
+        database.writableDatabase.execSQL(
+            "UPDATE projects SET updated_at = CASE WHEN updated_at >= ? THEN updated_at + 1 ELSE ? END WHERE id = ?",
+            arrayOf(now, now, id)
+        )
     }
 
     private fun getById(id: String): StudioProject? {
