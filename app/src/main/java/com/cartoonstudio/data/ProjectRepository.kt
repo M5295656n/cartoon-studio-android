@@ -999,7 +999,24 @@ class ProjectRepository(context: Context) {
         database.writableDatabase.update("projects", ContentValues().apply { put("updated_at", System.currentTimeMillis()) }, "id = ?", arrayOf(id))
     }
 
-    private fun getById(id: String): StudioProject? = getAll().firstOrNull { it.id == id }
+    private fun getById(id: String): StudioProject? {
+        val cursor = database.readableDatabase.query("projects", null, "id = ?", arrayOf(id), null, null, null)
+        cursor.use { c ->
+            if (!c.moveToFirst()) return null
+            val formatName = c.getString(c.getColumnIndexOrThrow("frame_format"))
+            val lastOpenedIndex = c.getColumnIndexOrThrow("last_opened_at")
+            return StudioProject(
+                id = c.getString(c.getColumnIndexOrThrow("id")),
+                name = c.getString(c.getColumnIndexOrThrow("name")),
+                mode = ProjectMode.fromStored(c.getString(c.getColumnIndexOrThrow("mode"))),
+                format = FrameFormat.entries.firstOrNull { it.name == formatName } ?: FrameFormat.LANDSCAPE,
+                frameRate = c.getInt(c.getColumnIndexOrThrow("frame_rate")),
+                createdAt = c.getLong(c.getColumnIndexOrThrow("created_at")),
+                updatedAt = c.getLong(c.getColumnIndexOrThrow("updated_at")),
+                lastOpenedAt = if (c.isNull(lastOpenedIndex)) null else c.getLong(lastOpenedIndex)
+            )
+        }
+    }
 
     private fun AnimationFrame.toValues() = ContentValues().apply {
         put("id", id); put("project_id", projectId); put("name", name)
