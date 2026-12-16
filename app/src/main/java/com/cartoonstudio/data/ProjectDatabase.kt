@@ -25,6 +25,7 @@ internal class ProjectDatabase(context: Context) :
         addGlowMaskColumns(db)
         createRigTables(db)
         createRigAttachmentTable(db)
+        createCameraKeyframesTable(db)
     }
 
     private fun createProjects(db: SQLiteDatabase) {
@@ -227,7 +228,7 @@ internal class ProjectDatabase(context: Context) :
         db.execSQL("CREATE INDEX index_character_library_updated ON character_library(updated_at DESC)")
     }
 
-    override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
+    private fun createCameraKeyframesTable(db: SQLiteDatabase) {\n        db.execSQL(\n            \"\"\"CREATE TABLE camera_keyframes (\n                id TEXT NOT NULL PRIMARY KEY,\n                project_id TEXT NOT NULL,\n                scene_id TEXT NOT NULL,\n                frame_position INTEGER NOT NULL,\n                center_x REAL NOT NULL,\n                center_y REAL NOT NULL,\n                zoom REAL NOT NULL DEFAULT 1,\n                rotation REAL NOT NULL DEFAULT 0,\n                UNIQUE(scene_id, frame_position),\n                FOREIGN KEY(project_id) REFERENCES projects(id) ON DELETE CASCADE,\n                FOREIGN KEY(scene_id) REFERENCES project_scenes(id) ON DELETE CASCADE\n            )\"\"\".trimIndent()\n        )\n        db.execSQL(\"CREATE INDEX index_camera_keyframes_scene ON camera_keyframes(project_id, scene_id, frame_position)\")\n    }\n\n    override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
         if (oldVersion < 2) {
             createEditorTables(db)
             db.execSQL(
@@ -293,11 +294,10 @@ internal class ProjectDatabase(context: Context) :
             db.execSQL("ALTER TABLE image_keyframes ADD COLUMN opacity REAL NOT NULL DEFAULT 1")
         }
         if (oldVersion < 16) addGlowColumns(db)
-        if (oldVersion < 17) addGlowMaskColumns(db)
-    }
+        if (oldVersion < 17) addGlowMaskColumns(db)\n        if (oldVersion < 18) createCameraKeyframesTable(db)\n    }
 
     companion object {
         private const val DATABASE_NAME = "cartoon_studio_projects.db"
-        private const val DATABASE_VERSION = 17
+        private const val DATABASE_VERSION = 18
     }
 }
