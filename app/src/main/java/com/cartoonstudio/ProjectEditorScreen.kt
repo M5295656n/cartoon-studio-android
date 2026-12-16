@@ -446,6 +446,14 @@ fun ProjectEditorScreen(project: StudioProject, repository: ProjectRepository, o
             try { reload() } catch (e: Exception) { error = e.message ?: "Не удалось переключить сцену" }
         }
     }
+    LaunchedEffect(currentFrame?.id, selectedSceneId) {
+        if (!isPlaying && currentFrame != null) {
+            val pose = com.cartoonstudio.data.CameraAnimation.evaluate(cameraKeyframes, currentFrame.position.toFloat())
+            cameraCenterX = pose.centerX
+            cameraCenterY = pose.centerY
+            cameraZoom = pose.zoom
+        }
+    }
     LaunchedEffect(showRigging) {
         if (!showRigging) {
             try { rigJoints = withContext(Dispatchers.IO) { repository.getRigJoints(project.id) } }
