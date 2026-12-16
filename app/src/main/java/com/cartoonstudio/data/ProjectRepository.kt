@@ -141,6 +141,7 @@ class ProjectRepository(context: Context) {
                         put("glow_color", part.glowColor)
                         put("glow_intensity", part.glowIntensity)
                         put("glow_radius", part.glowRadius)
+                        put("glow_mask", part.glowMask)
                         put("created_at", now)
                     })
                     db.insertOrThrow("image_keyframes", null, ContentValues().apply {
@@ -175,6 +176,7 @@ class ProjectRepository(context: Context) {
                         put("glow_color", part.glowColor)
                         put("glow_intensity", part.glowIntensity)
                         put("glow_radius", part.glowRadius)
+                        put("glow_mask", part.glowMask)
                         put("created_at", now)
                     })
                 }
@@ -743,6 +745,7 @@ class ProjectRepository(context: Context) {
                 put("glow_color", source.glowColor)
                 put("glow_intensity", source.glowIntensity)
                 put("glow_radius", source.glowRadius)
+                put("glow_mask", source.glowMask)
                 put("created_at", System.currentTimeMillis())
             })
             db.insertOrThrow("image_keyframes", null, keyframeValues(objectId, frameId, source))
