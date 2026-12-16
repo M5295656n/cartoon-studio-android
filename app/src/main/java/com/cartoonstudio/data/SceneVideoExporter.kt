@@ -19,6 +19,7 @@ import android.media.MediaMuxer
 import android.net.Uri
 import android.os.Build
 import android.provider.MediaStore
+import androidx.compose.ui.graphics.toArgb
 import java.nio.ByteBuffer
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -59,9 +60,10 @@ class SceneVideoExporter(private val context: Context) {
         var outputEos = false
         var completed = false
         try {
-            pfd = context.contentResolver.openFileDescriptor(outputUri, "w")
+            val descriptor = context.contentResolver.openFileDescriptor(outputUri, "w")
                 ?: error("Не удалось открыть файл для записи")
-            muxer = MediaMuxer(pfd.fileDescriptor, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
+            pfd = descriptor
+            muxer = MediaMuxer(descriptor.fileDescriptor, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
             val codecInfo = MediaCodecList(MediaCodecList.REGULAR_CODECS).codecInfos.firstOrNull { info ->
                 info.isEncoder && info.supportedTypes.any { it.equals(MediaFormat.MIMETYPE_VIDEO_AVC, true) } &&
                     info.getCapabilitiesForType(MediaFormat.MIMETYPE_VIDEO_AVC).colorFormats
