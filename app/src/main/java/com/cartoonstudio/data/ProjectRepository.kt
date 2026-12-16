@@ -335,6 +335,144 @@ class ProjectRepository(context: Context) {
         )
     }
 
+    fun validateAssistantChangeSet(changeSet: AssistantChangeSet): AssistantValidationResult {
+        return AssistantChangeSetValidator.validate(changeSet, getAssistantSnapshot(changeSet.projectId))
+    }
+
+    /**
+     * Applies one approved batch atomically. Validation is repeated inside the
+     * write transaction so a stale preview can never be applied.
+     */
+    fun applyAssistantChangeSet(changeSet: AssistantChangeSet): AssistantUndoToken {
+        val db = database.writableDatabase
+        db.beginTransaction()
+        try {
+            val snapshot = getAssistantSnapshot(changeSet.projectId)
+            val validation = AssistantChangeSetValidator.validate(changeSet, snapshot)
+            require(validation.isValid) { validation.errors.joinToString("\\n") }
+
+            val createdSceneIds = mutableListOf<String>()
+            val previousLayerVisibility = linkedMapOf<String, Boolean>()
+            val previousCameraKeyframes = mutableListOf<CameraKeyframe>()
+
+            changeSet.commands.forEach { command ->
+                when (command) {
+                    is AssistantCommand.CreateScene -> {
+                        db.execSQL(
+                            "UPDATE project_scenes SET position = position + 1 WHERE project_id = ? AND position >= ?",
+                            arrayOf(changeSet.projectId, command.position)
+                        )
+                        val now = System.currentTimeMillis()
+                        val scene = ProjectScene(
+                            command.sceneId, changeSet.projectId, command.name.trim(),
+                            command.position, now, now
+                        )
+                        db.insertOrThrow("project_scenes", null, scene.toValues())
+                        db.insertOrThrow(
+                            "animation_frames", null,
+                            AnimationFrame(UUID.randomUUID().toString(), changeSet.projectId, "Кадр 1", 0, scene.id).toValues()
+                        )
+                        createdSceneIds += scene.id
+                    }
+                    is AssistantCommand.SetLayerVisibility -> {
+                        val current = db.query(
+                            "project_layers", arrayOf("is_visible"),
+                            "id = ? AND project_id = ?",
+                            arrayOf(command.layerId, changeSet.projectId), null, null, null
+                        ).use { cursor ->
+                            check(cursor.moveToFirst()) { "Слой больше не принадлежит проекту" }
+                            cursor.getInt(0) == 1
+                        }
+                        previousLayerVisibility.putIfAbsent(command.layerId, current)
+                        check(db.update(
+                            "project_layers",
+                            ContentValues().apply { put("is_visible", if (command.visible) 1 else 0) },
+                            "id = ? AND project_id = ?", arrayOf(command.layerId, changeSet.projectId)
+                        ) == 1) { "Не удалось изменить видимость слоя" }
+                    }
+                    is AssistantCommand.SetCameraKeyframe -> {
+                        val previous = getCameraKeyframes(changeSet.projectId, command.sceneId)
+                            .firstOrNull { it.framePosition == command.framePosition }
+                        if (previous != null) previousCameraKeyframes += previous
+                        val keyframe = CameraKeyframe(
+                            id = previous?.id ?: UUID.randomUUID().toString(),
+                            projectId = changeSet.projectId,
+                            sceneId = command.sceneId,
+                            framePosition = command.framePosition,
+                            centerX = command.centerX,
+                            centerY = command.centerY,
+                            zoom = command.zoom,
+                            rotation = command.rotation
+                        )
+                        keyframe.validate()
+                        db.insertWithOnConflict(
+                            "camera_keyframes", null,
+                            ContentValues().apply {
+                                put("id", keyframe.id); put("project_id", keyframe.projectId)
+                                put("scene_id", keyframe.sceneId); put("frame_position", keyframe.framePosition)
+                                put("center_x", keyframe.centerX); put("center_y", keyframe.centerY)
+                                put("zoom", keyframe.zoom); put("rotation", keyframe.rotation)
+                            }, android.database.sqlite.SQLiteDatabase.CONFLICT_REPLACE
+                        )
+                    }
+                }
+            }
+            touchProject(changeSet.projectId)
+            db.setTransactionSuccessful()
+            val appliedRevision = getAssistantSnapshot(changeSet.projectId).revision
+            return AssistantUndoToken(
+                projectId = changeSet.projectId,
+                appliedRevision = appliedRevision,
+                createdSceneIds = createdSceneIds,
+                previousLayerVisibility = previousLayerVisibility,
+                previousCameraKeyframes = previousCameraKeyframes
+            )
+        } finally {
+            db.endTransaction()
+        }
+    }
+
+    /** Reverts the last assistant batch only while no later project edit exists. */
+    fun undoAssistantChangeSet(token: AssistantUndoToken) {
+        val db = database.writableDatabase
+        db.beginTransaction()
+        try {
+            val current = getAssistantSnapshot(token.projectId)
+            check(current.revision == token.appliedRevision) {
+                "После применения команд проект уже изменился. Отмена небезопасна."
+            }
+            token.createdSceneIds.asReversed().forEach { sceneId ->
+                db.delete("project_scenes", "id = ? AND project_id = ?", arrayOf(sceneId, token.projectId))
+            }
+            token.previousLayerVisibility.forEach { (layerId, visible) ->
+                check(db.update(
+                    "project_layers",
+                    ContentValues().apply { put("is_visible", if (visible) 1 else 0) },
+                    "id = ? AND project_id = ?", arrayOf(layerId, token.projectId)
+                ) == 1) { "Слой для отмены больше не найден" }
+            }
+            token.previousCameraKeyframes.forEach { keyframe ->
+                db.insertWithOnConflict(
+                    "camera_keyframes", null,
+                    ContentValues().apply {
+                        put("id", keyframe.id); put("project_id", keyframe.projectId)
+                        put("scene_id", keyframe.sceneId); put("frame_position", keyframe.framePosition)
+                        put("center_x", keyframe.centerX); put("center_y", keyframe.centerY)
+                        put("zoom", keyframe.zoom); put("rotation", keyframe.rotation)
+                    }, android.database.sqlite.SQLiteDatabase.CONFLICT_REPLACE
+                )
+            }
+            db.execSQL(
+                "UPDATE project_scenes SET position = (SELECT COUNT(*) FROM project_scenes s2 WHERE s2.project_id = project_scenes.project_id AND s2.position < project_scenes.position) WHERE project_id = ?",
+                arrayOf(token.projectId)
+            )
+            touchProject(token.projectId)
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
+        }
+    }
+
     fun getAll(): List<StudioProject> {
         val result = mutableListOf<StudioProject>()
         val cursor = database.readableDatabase.query("projects", null, "workspace_type = 'PROJECT'", null, null, null, "updated_at DESC")
