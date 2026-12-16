@@ -100,7 +100,6 @@ private fun DrawScope.drawStrokeSet(
 fun ProjectEditorScreen(project: StudioProject, repository: ProjectRepository, onBack: () -> Unit) {
     val scope = rememberCoroutineScope()
     var showRigging by remember { mutableStateOf(false) }
-    var showCharacterBuilder by remember { mutableStateOf(false) }
     var rigJoints by remember { mutableStateOf<List<RigJoint>>(emptyList()) }
     var showRigBindingDialog by remember { mutableStateOf(false) }
     var showRigJointMenu by remember { mutableStateOf(false) }
@@ -345,9 +344,6 @@ fun ProjectEditorScreen(project: StudioProject, repository: ProjectRepository, o
                 },
                 navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.Default.ArrowBack, "Назад") } },
                 actions = {
-                    TextButton(onClick = { showCharacterBuilder = !showCharacterBuilder }, enabled = !isPlaying || showCharacterBuilder) {
-                        Text(if (showCharacterBuilder) "Анимация" else "Персонаж", color = Color(0xFFFFC857))
-                    }
                     TextButton(onClick = { showRigging = true }, enabled = !isPlaying) { Text("Риг", color = Color(0xFFFFC857)) }
                 },
                 colors = TopAppBarDefaults.topAppBarColors(containerColor = EditorBackground, titleContentColor = Color.White)
@@ -357,10 +353,6 @@ fun ProjectEditorScreen(project: StudioProject, repository: ProjectRepository, o
         if (showRigging) {
             Box(Modifier.fillMaxSize().padding(padding)) {
                 RiggingScreen(project, repository) { showRigging = false }
-            }
-        } else if (showCharacterBuilder) {
-            Box(Modifier.fillMaxSize().padding(padding)) {
-                CharacterBuilderScreen(project, repository) { showCharacterBuilder = false }
             }
         } else {
         Column(Modifier.fillMaxSize().padding(padding).verticalScroll(rememberScrollState()).padding(horizontal = 12.dp)) {

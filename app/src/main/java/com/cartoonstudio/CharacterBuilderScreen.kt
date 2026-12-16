@@ -206,7 +206,7 @@ fun CharacterBuilderScreen(
                 Text("Добавляй PNG прямо на видимый скелет", color = Color.LightGray, fontSize = 11.sp)
             }
             Column(horizontalAlignment = Alignment.End) {
-                TextButton(onClick = onBack) { Text("К анимации") }
+                TextButton(onClick = onBack) { Text("К персонажам") }
                 Text(characterName.ifBlank { "Без имени" }, color = Color.LightGray, fontSize = 10.sp)
             }
         }

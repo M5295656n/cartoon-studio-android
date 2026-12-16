@@ -8,9 +8,94 @@ import java.util.UUID
 class ProjectRepository(context: Context) {
     private val database = ProjectDatabase(context.applicationContext)
 
+    fun getCharacters(): List<StudioCharacter> {
+        val result = mutableListOf<StudioCharacter>()
+        database.readableDatabase.query(
+            "character_library", arrayOf("id", "name", "project_id", "created_at", "updated_at"),
+            null, null, null, null, "updated_at DESC"
+        ).use { cursor ->
+            while (cursor.moveToNext()) {
+                result += StudioCharacter(cursor.getString(0), cursor.getString(1), cursor.getString(2), cursor.getLong(3), cursor.getLong(4))
+            }
+        }
+        return result
+    }
+
+    fun createCharacter(name: String): StudioCharacter {
+        val clean = name.trim()
+        require(clean.isNotEmpty()) { "Укажи имя персонажа" }
+        require(clean.length <= 60) { "Имя персонажа не должно быть длиннее 60 символов" }
+        val now = System.currentTimeMillis()
+        val project = StudioProject.create("Персонаж · $clean", ProjectMode.TWO_D, FrameFormat.LANDSCAPE, 24, now)
+        val character = StudioCharacter(UUID.randomUUID().toString(), clean, project.id, now, now)
+        val db = database.writableDatabase
+        db.beginTransaction()
+        try {
+            val projectValues = project.toValues().apply {
+                put("workspace_type", "CHARACTER")
+                put("character_name", clean)
+            }
+            db.insertOrThrow("projects", null, projectValues)
+            val layer = ProjectLayer(UUID.randomUUID().toString(), project.id, "Слой 1", 0, true)
+            db.insertOrThrow("project_layers", null, layer.toValues())
+            val frame = AnimationFrame(UUID.randomUUID().toString(), project.id, "Кадр 1", 0)
+            db.insertOrThrow("animation_frames", null, frame.toValues())
+            db.insertOrThrow("character_library", null, ContentValues().apply {
+                put("id", character.id); put("name", character.name); put("project_id", character.projectId)
+                put("created_at", now); put("updated_at", now)
+            })
+            db.setTransactionSuccessful()
+        } finally { db.endTransaction() }
+        return character
+    }
+
+    fun getCharacterProject(characterId: String): StudioProject {
+        val projectId = database.readableDatabase.query(
+            "character_library", arrayOf("project_id"), "id = ?", arrayOf(characterId), null, null, null
+        ).use { cursor ->
+            check(cursor.moveToFirst()) { "Персонаж не найден" }
+            cursor.getString(0)
+        }
+        return getById(projectId) ?: error("Рабочая область персонажа не найдена")
+    }
+
+    fun renameCharacter(characterId: String, name: String) {
+        val clean = name.trim()
+        require(clean.isNotEmpty()) { "Имя персонажа не может быть пустым" }
+        require(clean.length <= 60) { "Имя персонажа не должно быть длиннее 60 символов" }
+        val db = database.writableDatabase
+        val now = System.currentTimeMillis()
+        db.beginTransaction()
+        try {
+            val projectId = db.query("character_library", arrayOf("project_id"), "id = ?", arrayOf(characterId), null, null, null).use {
+                check(it.moveToFirst()) { "Персонаж не найден" }
+                it.getString(0)
+            }
+            check(db.update("character_library", ContentValues().apply {
+                put("name", clean); put("updated_at", now)
+            }, "id = ?", arrayOf(characterId)) == 1) { "Персонаж не найден" }
+            db.update("projects", ContentValues().apply {
+                put("name", "Персонаж · $clean"); put("character_name", clean); put("updated_at", now)
+            }, "id = ?", arrayOf(projectId))
+            db.setTransactionSuccessful()
+        } finally { db.endTransaction() }
+    }
+
+    fun deleteCharacter(characterId: String) {
+        val db = database.writableDatabase
+        val projectId = db.query("character_library", arrayOf("project_id"), "id = ?", arrayOf(characterId), null, null, null).use {
+            check(it.moveToFirst()) { "Персонаж не найден" }
+            it.getString(0)
+        }
+        db.delete("character_library", "id = ?", arrayOf(characterId))
+        check(db.delete("projects", "id = ? AND workspace_type = 'CHARACTER'", arrayOf(projectId)) == 1) {
+            "Рабочая область персонажа не найдена"
+        }
+    }
+
     fun getAll(): List<StudioProject> {
         val result = mutableListOf<StudioProject>()
-        val cursor = database.readableDatabase.query("projects", null, null, null, null, null, "updated_at DESC")
+        val cursor = database.readableDatabase.query("projects", null, "workspace_type = 'PROJECT'", null, null, null, "updated_at DESC")
         cursor.use { c ->
             while (c.moveToNext()) {
                 val formatName = c.getString(c.getColumnIndexOrThrow("frame_format"))
@@ -59,6 +144,10 @@ class ProjectRepository(context: Context) {
         require(cleanName.length <= 60) { "Имя персонажа не должно быть длиннее 60 символов" }
         val values = ContentValues().apply { put("character_name", cleanName); put("updated_at", System.currentTimeMillis()) }
         check(database.writableDatabase.update("projects", values, "id = ?", arrayOf(projectId)) == 1) { "Проект не найден" }
+        database.writableDatabase.update(
+            "character_library", ContentValues().apply { put("name", cleanName); put("updated_at", System.currentTimeMillis()) },
+            "project_id = ?", arrayOf(projectId)
+        )
     }
 
     fun rename(id: String, newName: String) {        val cleanName = newName.trim()
@@ -910,7 +999,24 @@ class ProjectRepository(context: Context) {
         database.writableDatabase.update("projects", ContentValues().apply { put("updated_at", System.currentTimeMillis()) }, "id = ?", arrayOf(id))
     }
 
-    private fun getById(id: String): StudioProject? = getAll().firstOrNull { it.id == id }
+    private fun getById(id: String): StudioProject? {
+        val cursor = database.readableDatabase.query("projects", null, "id = ?", arrayOf(id), null, null, null)
+        cursor.use { c ->
+            if (!c.moveToFirst()) return null
+            val formatName = c.getString(c.getColumnIndexOrThrow("frame_format"))
+            val lastOpenedIndex = c.getColumnIndexOrThrow("last_opened_at")
+            return StudioProject(
+                id = c.getString(c.getColumnIndexOrThrow("id")),
+                name = c.getString(c.getColumnIndexOrThrow("name")),
+                mode = ProjectMode.fromStored(c.getString(c.getColumnIndexOrThrow("mode"))),
+                format = FrameFormat.entries.firstOrNull { it.name == formatName } ?: FrameFormat.LANDSCAPE,
+                frameRate = c.getInt(c.getColumnIndexOrThrow("frame_rate")),
+                createdAt = c.getLong(c.getColumnIndexOrThrow("created_at")),
+                updatedAt = c.getLong(c.getColumnIndexOrThrow("updated_at")),
+                lastOpenedAt = if (c.isNull(lastOpenedIndex)) null else c.getLong(lastOpenedIndex)
+            )
+        }
+    }
 
     private fun AnimationFrame.toValues() = ContentValues().apply {
         put("id", id); put("project_id", projectId); put("name", name)
@@ -923,7 +1029,7 @@ class ProjectRepository(context: Context) {
     }
 
     private fun StudioProject.toValues() = ContentValues().apply {
-        put("id", id); put("name", name); put("mode", mode.name); put("frame_format", format.name)
+        put("id", id); put("name", name); put("mode", mode.name); put("frame_format", format.name); put("workspace_type", "PROJECT")
         put("frame_rate", frameRate); put("created_at", createdAt); put("updated_at", updatedAt)
         if (lastOpenedAt == null) putNull("last_opened_at") else put("last_opened_at", lastOpenedAt)
     }

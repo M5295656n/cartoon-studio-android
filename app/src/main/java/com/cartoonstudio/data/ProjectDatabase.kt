@@ -13,6 +13,7 @@ internal class ProjectDatabase(context: Context) :
 
     override fun onCreate(db: SQLiteDatabase) {
         createProjects(db)
+        createCharacterLibraryTable(db)
         createEditorTables(db)
         createAnimationTables(db)
         addFrameReferenceColumn(db)
@@ -33,7 +34,8 @@ internal class ProjectDatabase(context: Context) :
                 created_at INTEGER NOT NULL,
                 updated_at INTEGER NOT NULL,
                 last_opened_at INTEGER,
-                character_name TEXT
+                character_name TEXT,
+                workspace_type TEXT NOT NULL DEFAULT 'PROJECT'
             )""".trimIndent()
         )
         db.execSQL("CREATE INDEX index_projects_updated_at ON projects(updated_at DESC)")
@@ -178,6 +180,20 @@ internal class ProjectDatabase(context: Context) :
         db.execSQL("CREATE INDEX index_rig_attachments_joint ON rig_attachments(joint_id)")
     }
 
+    private fun createCharacterLibraryTable(db: SQLiteDatabase) {
+        db.execSQL(
+            """CREATE TABLE character_library (
+                id TEXT NOT NULL PRIMARY KEY,
+                name TEXT NOT NULL,
+                project_id TEXT NOT NULL UNIQUE,
+                created_at INTEGER NOT NULL,
+                updated_at INTEGER NOT NULL,
+                FOREIGN KEY(project_id) REFERENCES projects(id) ON DELETE CASCADE
+            )""".trimIndent()
+        )
+        db.execSQL("CREATE INDEX index_character_library_updated ON character_library(updated_at DESC)")
+    }
+
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
         if (oldVersion < 2) {
             createEditorTables(db)
@@ -221,10 +237,14 @@ internal class ProjectDatabase(context: Context) :
             if (oldVersion >= 5) db.execSQL("ALTER TABLE project_images ADD COLUMN display_name TEXT NOT NULL DEFAULT ''")
             if (oldVersion >= 7) db.execSQL("ALTER TABLE animated_objects ADD COLUMN display_name TEXT NOT NULL DEFAULT ''")
         }
+        if (oldVersion < 13) {
+            db.execSQL("ALTER TABLE projects ADD COLUMN workspace_type TEXT NOT NULL DEFAULT 'PROJECT'")
+            createCharacterLibraryTable(db)
+        }
     }
 
     companion object {
         private const val DATABASE_NAME = "cartoon_studio_projects.db"
-        private const val DATABASE_VERSION = 12
+        private const val DATABASE_VERSION = 13
     }
 }
