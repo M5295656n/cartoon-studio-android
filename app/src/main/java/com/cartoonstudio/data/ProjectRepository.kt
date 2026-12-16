@@ -547,7 +547,8 @@ class ProjectRepository(context: Context) {
                 id = UUID.randomUUID().toString(),
                 projectId = projectId,
                 name = "Кадр ${frames.size + offset}",
-                position = insertAt + offset
+                position = insertAt + offset,
+                sceneId = sceneId
             )
         }
         val ordered = frames.toMutableList().apply { addAll(insertAt + 1, inserted) }
