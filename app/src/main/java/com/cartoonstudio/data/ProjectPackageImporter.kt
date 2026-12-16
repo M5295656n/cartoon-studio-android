@@ -248,7 +248,12 @@ class ProjectPackageImporter(context: Context) {
         maps: Map<String, Map<String, String>>,
         projectId: String
     ) {
-        if (table != "projects") values.put("project_id", projectId)
+        if (table in setOf(
+                "project_scenes", "project_layers", "animation_frames", "canvas_strokes",
+                "project_images", "animated_objects", "rig_joints", "camera_keyframes",
+                "character_library"
+            )
+        ) values.put("project_id", projectId)
         fun remap(column: String, tableName: String) {
             val old = values.getAsString(column) ?: return
             val new = maps[tableName]?.get(old)
