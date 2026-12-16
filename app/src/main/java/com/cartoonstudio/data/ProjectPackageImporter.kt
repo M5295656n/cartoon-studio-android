@@ -50,8 +50,10 @@ class ProjectPackageImporter(context: Context) {
         val assetPaths = extractAndVerifyAssets(manifest.getJSONArray("assets"), entries, newProjectId)
 
         val db = database.writableDatabase
+        var transactionStarted = false
         try {
             db.beginTransaction()
+            transactionStarted = true
             val importedProject = insertProject(db, sourceProject, newProjectId)
             insertRows(db, tables, "project_scenes", idMaps, newProjectId, assetPaths)
             insertRows(db, tables, "project_layers", idMaps, newProjectId, assetPaths)
@@ -70,7 +72,7 @@ class ProjectPackageImporter(context: Context) {
             File(appContext.filesDir, "project-assets/$newProjectId").deleteRecursively()
             throw error
         } finally {
-            db.endTransaction()
+            if (transactionStarted) db.endTransaction()
         }
     }
 
