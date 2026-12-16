@@ -27,6 +27,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
@@ -294,7 +296,7 @@ fun ProjectEditorScreen(project: StudioProject, repository: ProjectRepository, o
     var libraryCharacters by remember { mutableStateOf<List<StudioCharacter>>(emptyList()) }
     var showCharacterPicker by remember { mutableStateOf(false) }
     var scenes by remember { mutableStateOf<List<ProjectScene>>(emptyList()) }
-    var selectedSceneId by remember { mutableStateOf<String?>(null) }
+    var selectedSceneId by rememberSaveable { mutableStateOf<String?>(null) }
     var showSceneMenu by remember { mutableStateOf(false) }
     var showCreateSceneDialog by remember { mutableStateOf(false) }
     var newSceneName by remember { mutableStateOf("") }
@@ -309,22 +311,23 @@ fun ProjectEditorScreen(project: StudioProject, repository: ProjectRepository, o
     var keyframeNotice by remember { mutableStateOf<String?>(null) }
     var decodedImages by remember { mutableStateOf<Map<String, ImageBitmap>>(emptyMap()) }
     var glowPreviews by remember { mutableStateOf<Map<String, ImageBitmap>>(emptyMap()) }
-    var glowMaskMode by remember { mutableStateOf(false) }
-    var glowMaskDraft by remember { mutableStateOf<List<NormalizedPoint>>(emptyList()) }
-    var glowMaskBrush by remember { mutableFloatStateOf(0.06f) }
-    var glowMaskZoom by remember { mutableFloatStateOf(1f) }
-    var glowMaskPan by remember { mutableStateOf(Offset.Zero) }
-    var glowAutoSelectMode by remember { mutableStateOf(false) }
+    var glowMaskMode by rememberSaveable { mutableStateOf(false) }
+    var glowMaskDraft by rememberSaveable(stateSaver = listSaver<List<NormalizedPoint>, Float>(save = { points -> points.flatMap { listOf(it.x, it.y) } }, restore = { values -> values.chunked(2).mapNotNull { pair -> if (pair.size == 2) NormalizedPoint(pair[0], pair[1]) else null } })) { mutableStateOf(emptyList()) }
+    var glowMaskBrush by rememberSaveable { mutableFloatStateOf(0.06f) }
+    var glowMaskZoom by rememberSaveable { mutableFloatStateOf(1f) }
+    var glowMaskPanX by rememberSaveable { mutableFloatStateOf(0f) }
+    var glowMaskPanY by rememberSaveable { mutableFloatStateOf(0f) }
+    var glowAutoSelectMode by rememberSaveable { mutableStateOf(false) }
     var glowAutoSelectBusy by remember { mutableStateOf(false) }
     val context = LocalContext.current
-    var frameIndex by remember { mutableIntStateOf(0) }
+    var frameIndex by rememberSaveable { mutableIntStateOf(0) }
     var playbackPosition by remember { mutableFloatStateOf(0f) }
     var frameRate by remember { mutableIntStateOf(project.frameRate) }
     var playbackSpeed by remember { mutableFloatStateOf(1f) }
     var isPlaying by remember { mutableStateOf(false) }
     var onionSkin by remember { mutableStateOf(false) }
-    var objectMode by remember { mutableStateOf(false) }
-    var selectedImageId by remember { mutableStateOf<String?>(null) }
+    var objectMode by rememberSaveable { mutableStateOf(false) }
+    var selectedImageId by rememberSaveable { mutableStateOf<String?>(null) }
     val currentFrame = frames.getOrNull(frameIndex)
     var strokes by remember { mutableStateOf<List<CanvasStroke>>(emptyList()) }
     var redoStrokes by remember { mutableStateOf<List<CanvasStroke>>(emptyList()) }
@@ -637,7 +640,7 @@ fun ProjectEditorScreen(project: StudioProject, repository: ProjectRepository, o
                 RiggingScreen(project, repository) { showRigging = false }
             }
         } else {
-        Column(Modifier.fillMaxSize().padding(padding).verticalScroll(rememberScrollState(), enabled = !glowMaskMode).padding(horizontal = 12.dp)) {
+        Column(Modifier.fillMaxSize().padding(padding).verticalScroll(rememberScrollState()).padding(horizontal = 12.dp)) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Text("СЦЕНА", color = Color.LightGray, fontSize = 11.sp)
                 Box {
@@ -716,8 +719,8 @@ fun ProjectEditorScreen(project: StudioProject, repository: ProjectRepository, o
                             val zoom = if (glowMaskMode) glowMaskZoom else 1f
                             scaleX = zoom
                             scaleY = zoom
-                            translationX = if (glowMaskMode) glowMaskPan.x else 0f
-                            translationY = if (glowMaskMode) glowMaskPan.y else 0f
+                            translationX = if (glowMaskMode) glowMaskPanX else 0f
+                            translationY = if (glowMaskMode) glowMaskPanY else 0f
                             transformOrigin = androidx.compose.ui.graphics.TransformOrigin.Center
                         }
                         .pointerInput(glowMaskMode) {
@@ -731,7 +734,8 @@ fun ProjectEditorScreen(project: StudioProject, repository: ProjectRepository, o
                                             val zoomChange = event.calculateZoom()
                                             val panChange = event.calculatePan()
                                             glowMaskZoom = (glowMaskZoom * zoomChange).coerceIn(1f, 6f)
-                                            glowMaskPan = glowMaskPan + panChange
+                                            glowMaskPanX += panChange.x
+                                            glowMaskPanY += panChange.y
                                             event.changes.forEach { change ->
                                                 if (change.pressed) change.consume()
                                             }
@@ -1110,7 +1114,7 @@ fun ProjectEditorScreen(project: StudioProject, repository: ProjectRepository, o
                                     glowMaskMode = !glowMaskMode
                                     glowMaskDraft = emptyList()
                                     glowMaskZoom = 1f
-                                    glowMaskPan = Offset.Zero
+                                    glowMaskPanX = 0f; glowMaskPanY = 0f
                                 }
                             }) { Text(if (glowMaskMode) "Готово" else "Рисовать маску") }
                             TextButton(onClick = {
@@ -1139,7 +1143,7 @@ fun ProjectEditorScreen(project: StudioProject, repository: ProjectRepository, o
                                     onValueChange = { glowMaskZoom = it }
                                 )
                                 Text("${glowMaskZoom.toInt()}×", color = Color.White, fontSize = 11.sp)
-                                TextButton(onClick = { glowMaskZoom = 1f; glowMaskPan = Offset.Zero }) { Text("Сброс") }
+                                TextButton(onClick = { glowMaskZoom = 1f; glowMaskPanX = 0f; glowMaskPanY = 0f }) { Text("Сброс") }
                             }
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Text("Кисть", color = Color.LightGray, fontSize = 11.sp)
