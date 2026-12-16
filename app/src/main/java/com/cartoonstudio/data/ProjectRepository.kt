@@ -233,6 +233,69 @@ class ProjectRepository(context: Context) {
         }
     }
 
+    /**
+     * Builds a read-only, minimal project snapshot for assistant command validation.
+     * The project updated_at value is used as the revision token; all repository
+     * mutations update this value through touchProject().
+     */
+    fun getAssistantSnapshot(projectId: String): AssistantProjectSnapshot {
+        val db = database.readableDatabase
+        val project = db.query(
+            "projects",
+            arrayOf("id", "updated_at", "frame_rate"),
+            "id = ? AND workspace_type = 'PROJECT'",
+            arrayOf(projectId),
+            null,
+            null,
+            null
+        ).use { cursor ->
+            check(cursor.moveToFirst()) { "Проект не найден" }
+            Triple(cursor.getString(0), cursor.getLong(1), cursor.getInt(2))
+        }
+
+        val sceneIds = linkedSetOf<String>()
+        db.query(
+            "project_scenes",
+            arrayOf("id"),
+            "project_id = ?",
+            arrayOf(projectId),
+            null,
+            null,
+            "position ASC"
+        ).use { cursor ->
+            while (cursor.moveToNext()) sceneIds += cursor.getString(0)
+        }
+
+        val layerIds = linkedSetOf<String>()
+        db.query(
+            "project_layers",
+            arrayOf("id"),
+            "project_id = ?",
+            arrayOf(projectId),
+            null,
+            null,
+            "position ASC"
+        ).use { cursor ->
+            while (cursor.moveToNext()) layerIds += cursor.getString(0)
+        }
+
+        val maxFramePosition = db.rawQuery(
+            "SELECT MAX(position) FROM animation_frames WHERE project_id = ?",
+            arrayOf(projectId)
+        ).use { cursor ->
+            if (cursor.moveToFirst() && !cursor.isNull(0)) cursor.getInt(0) else 0
+        }
+
+        return AssistantProjectSnapshot(
+            projectId = project.first,
+            revision = project.second,
+            sceneIds = sceneIds,
+            layerIds = layerIds,
+            frameRate = project.third,
+            maxFramePosition = maxFramePosition
+        )
+    }
+
     fun getAll(): List<StudioProject> {
         val result = mutableListOf<StudioProject>()
         val cursor = database.readableDatabase.query("projects", null, "workspace_type = 'PROJECT'", null, null, null, "updated_at DESC")
