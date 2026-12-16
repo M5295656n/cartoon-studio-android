@@ -121,10 +121,11 @@ private fun createGlowPreview(path: String, color: Long, radiusFraction: Float, 
         if (source.width <= 0 || source.height <= 0) return null
 
         val radius = (minOf(source.width, source.height) * radiusFraction).coerceIn(3f, 64f)
-        val padding = (radius * 3f).toInt().coerceIn(8, 160)
+        val paddingX = (source.width * 0.20f).toInt().coerceAtLeast(4)
+        val paddingY = (source.height * 0.20f).toInt().coerceAtLeast(4)
         output = Bitmap.createBitmap(
-            source.width + padding * 2,
-            source.height + padding * 2,
+            source.width + paddingX * 2,
+            source.height + paddingY * 2,
             Bitmap.Config.ARGB_8888
         )
         val canvas = AndroidCanvas(output)
@@ -135,8 +136,8 @@ private fun createGlowPreview(path: String, color: Long, radiusFraction: Float, 
             maskStrokes.forEach { (brushFraction, points) ->
                 val maskPath = android.graphics.Path()
                 points.forEachIndexed { index, point ->
-                    val x = padding + point.x * source.width
-                    val y = padding + point.y * source.height
+                    val x = paddingX + point.x * source.width
+                    val y = paddingY + point.y * source.height
                     if (index == 0) maskPath.moveTo(x, y) else maskPath.lineTo(x, y)
                 }
                 val maskPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -158,7 +159,7 @@ private fun createGlowPreview(path: String, color: Long, radiusFraction: Float, 
                     colorFilter = PorterDuffColorFilter(color.toInt(), PorterDuff.Mode.SRC_IN)
                     maskFilter = BlurMaskFilter(radius, BlurMaskFilter.Blur.NORMAL)
                 }
-                canvas.drawBitmap(alphaMask, padding.toFloat(), padding.toFloat(), glowPaint)
+                canvas.drawBitmap(alphaMask, paddingX.toFloat(), paddingY.toFloat(), glowPaint)
             } finally {
                 alphaMask.recycle()
             }
@@ -926,8 +927,11 @@ fun ProjectEditorScreen(project: StudioProject, repository: ProjectRepository, o
                             val drawPart: DrawScope.() -> Unit = {
                                 val glowBitmap = if (image.glowEnabled) glowPreviews[glowCacheKey(image)] else null
                                 if (glowBitmap != null) {
-                                    val padX = (glowBitmap.width - bitmap.width) * 0.5f * width / bitmap.width
-                                    val padY = (glowBitmap.height - bitmap.height) * 0.5f * height / bitmap.height
+                                    // Glow preview has 20% transparent padding on each side.
+                                    // Use the display size, not the downsampled bitmap dimensions,
+                                    // so the halo stays correctly sized for large source images too.
+                                    val padX = width * 0.20f
+                                    val padY = height * 0.20f
                                     drawImage(
                                         image = glowBitmap,
                                         dstOffset = IntOffset((left - padX).toInt(), (top - padY).toInt()),
