@@ -80,22 +80,33 @@ private fun decodeProjectImage(path: String): android.graphics.Bitmap? {
 }
 
 private fun createGlowPreview(path: String, color: Long, radiusFraction: Float): Bitmap? {
-    val source = decodeProjectImage(path) ?: return null
-    val radius = (minOf(source.width, source.height) * radiusFraction).coerceIn(2f, 80f)
-    val padding = (radius * 2f).toInt().coerceAtLeast(4)
-    val output = Bitmap.createBitmap(
-        source.width + padding * 2,
-        source.height + padding * 2,
-        Bitmap.Config.ARGB_8888
-    )
-    val canvas = AndroidCanvas(output)
-    val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply {
-        maskFilter = BlurMaskFilter(radius, BlurMaskFilter.Blur.NORMAL)
-        colorFilter = PorterDuffColorFilter(color.toInt(), PorterDuff.Mode.SRC_IN)
+    var source: Bitmap? = null
+    var output: Bitmap? = null
+    return try {
+        source = decodeProjectImage(path) ?: return null
+        val radius = (minOf(source.width, source.height) * radiusFraction).coerceIn(2f, 80f)
+        val padding = (radius * 2f).toInt().coerceAtLeast(4)
+        output = Bitmap.createBitmap(
+            source.width + padding * 2,
+            source.height + padding * 2,
+            Bitmap.Config.ARGB_8888
+        )
+        val canvas = AndroidCanvas(output)
+        val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply {
+            maskFilter = BlurMaskFilter(radius, BlurMaskFilter.Blur.NORMAL)
+            colorFilter = PorterDuffColorFilter(color.toInt(), PorterDuff.Mode.SRC_IN)
+        }
+        canvas.drawBitmap(source, padding.toFloat(), padding.toFloat(), paint)
+        output
+    } catch (_: OutOfMemoryError) {
+        output?.takeUnless { it.isRecycled }?.recycle()
+        null
+    } catch (_: Exception) {
+        output?.takeUnless { it.isRecycled }?.recycle()
+        null
+    } finally {
+        source?.takeUnless { it.isRecycled }?.recycle()
     }
-    canvas.drawBitmap(source, padding.toFloat(), padding.toFloat(), paint)
-    source.recycle()
-    return output
 }
 
 private fun glowCacheKey(image: ProjectImage): String =
@@ -275,20 +286,31 @@ fun ProjectEditorScreen(project: StudioProject, repository: ProjectRepository, o
             catch (e: Exception) { error = e.message ?: "Не удалось загрузить скелет" }
         }
     }
-    val glowTargets = imagePreviews.values.flatten().filter { it.glowEnabled }.distinctBy { glowCacheKey(it) }
+    // Build glow previews only for the visible frame. Generating glow bitmaps
+    // for every frame at once caused unnecessary memory pressure on phones.
+    val glowTargets = imagePreviews[currentFrame?.id].orEmpty()
+        .filter { it.glowEnabled }
+        .distinctBy { glowCacheKey(it) }
+        .take(2)
     val glowSignature = glowTargets.joinToString(";") { glowCacheKey(it) }
-    LaunchedEffect(glowSignature) {
+    LaunchedEffect(currentFrame?.id, glowSignature) {
         delay(120)
-        val requiredKeys = glowTargets.map { glowCacheKey(it) }.toSet()
-        val retained = glowPreviews.filterKeys { it in requiredKeys }
-        val missing = glowTargets.filter { glowCacheKey(it) !in retained }
         val generated = withContext(Dispatchers.IO) {
-            missing.mapNotNull { image ->
-                createGlowPreview(image.filePath, image.glowColor, image.glowRadius)
-                    ?.let { glowCacheKey(image) to it.asImageBitmap() }
-            }.toMap()
+            buildMap {
+                glowTargets.forEach { image ->
+                    try {
+                        val preview = createGlowPreview(image.filePath, image.glowColor, image.glowRadius)
+                        if (preview != null) put(glowCacheKey(image), preview.asImageBitmap())
+                    } catch (_: OutOfMemoryError) {
+                        // Keep the original image editable even if the device cannot
+                        // allocate an optional glow preview.
+                    } catch (_: Exception) {
+                        // A broken source image must not crash object selection.
+                    }
+                }
+            }
         }
-        glowPreviews = retained + generated
+        glowPreviews = generated
     }
 
     LaunchedEffect(currentFrame?.id) { redoStrokes = emptyList() }
