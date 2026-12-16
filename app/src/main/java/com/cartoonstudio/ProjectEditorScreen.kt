@@ -325,6 +325,25 @@ fun ProjectEditorScreen(project: StudioProject, repository: ProjectRepository, o
     val selectedObjectTrack = selectedImage?.animationObjectId?.let { id -> objectTracks.firstOrNull { it.id == id } }
     val selectedFrameHasKeyframe = currentFrame?.position?.let { it in selectedObjectTrack?.keyframePositions.orEmpty() } == true
 
+    fun persistGlow(image: ProjectImage) {
+        scope.launch {
+            try {
+                withContext(Dispatchers.IO) { repository.updateImageGlow(project.id, image) }
+            } catch (e: Exception) {
+                error = e.message ?: "Не удалось сохранить настройки свечения"
+            }
+        }
+    }
+
+    fun changeSelectedGlow(transform: (ProjectImage) -> ProjectImage, persist: Boolean = false) {
+        val image = selectedImage ?: return
+        val updated = transform(image)
+        imagePreviews = imagePreviews.mapValues { (_, images) ->
+            images.map { if (it.id == updated.id) updated else it }
+        }
+        if (persist) persistGlow(updated)
+    }
+
     fun imageContains(image: ProjectImage, point: NormalizedPoint): Boolean {
         val attachment = image.rigAttachment ?: return ProjectImageTransform.contains(image, point)
         val width = canvasSize.width.toFloat()
@@ -756,6 +775,65 @@ fun ProjectEditorScreen(project: StudioProject, repository: ProjectRepository, o
                         }
                     )
                     Text("${(selectedImage.opacity * 100).toInt()}%", color = Color.White, fontSize = 12.sp)
+                }
+                Column(
+                    Modifier.fillMaxWidth().background(EditorPanel, RoundedCornerShape(8.dp)).padding(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("СВЕЧЕНИЕ", color = Color.White, fontSize = 11.sp, modifier = Modifier.weight(1f))
+                        TextButton(onClick = {
+                            changeSelectedGlow({ it.copy(glowEnabled = !it.glowEnabled) }, persist = true)
+                        }) {
+                            Text(if (selectedImage.glowEnabled) "Включено" else "Выключено")
+                        }
+                    }
+                    if (selectedImage.glowEnabled) {
+                        Text("Цвет", color = Color.LightGray, fontSize = 11.sp)
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                            listOf(0xFFFFC857L, 0xFFFFFFFFL, 0xFF80DEEA, 0xFFFF80AB, 0xFF90CAF9, 0xFFFF7043L).forEach { color ->
+                                Box(
+                                    Modifier.size(26.dp)
+                                        .background(Color(color.toULong()), RoundedCornerShape(50))
+                                        .border(
+                                            if (selectedImage.glowColor == color) 2.dp else 1.dp,
+                                            if (selectedImage.glowColor == color) Color.White else Color.Gray,
+                                            RoundedCornerShape(50)
+                                        )
+                                        .pointerInput(selectedImage.id, color) {
+                                            detectTapGestures { changeSelectedGlow({ it.copy(glowColor = color) }, persist = true) }
+                                        }
+                                )
+                            }
+                        }
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text("Мягкость", color = Color.LightGray, fontSize = 11.sp)
+                            Slider(
+                                modifier = Modifier.weight(1f).padding(horizontal = 8.dp),
+                                value = selectedImage.glowRadius.coerceIn(0.02f, 0.18f),
+                                onValueChange = { radius -> changeSelectedGlow({ it.copy(glowRadius = radius) }) },
+                                onValueChangeFinished = {
+                                    imagePreviews.values.flatten().firstOrNull { it.id == selectedImage.id }?.let(::persistGlow)
+                                }
+                            )
+                        }
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text("Яркость", color = Color.LightGray, fontSize = 11.sp)
+                            Slider(
+                                modifier = Modifier.weight(1f).padding(horizontal = 8.dp),
+                                value = selectedImage.glowIntensity.coerceIn(0f, 1f),
+                                onValueChange = { intensity -> changeSelectedGlow({ it.copy(glowIntensity = intensity) }) },
+                                onValueChangeFinished = {
+                                    val updated = imagePreviews.values.flatten().firstOrNull { it.id == selectedImage.id }
+                                    if (updated != null) {
+                                        if (updated.animationObjectId == null) persistGlow(updated)
+                                        else keyframeNotice = "Яркость свечения изменена. Нажми «Сохранить ключ» для анимации."
+                                    }
+                                }
+                            )
+                            Text("${(selectedImage.glowIntensity * 100).toInt()}%", color = Color.White, fontSize = 11.sp)
+                        }
+                    }
                 }
             }
             if (showRigBindingDialog && selectedImage != null) {
