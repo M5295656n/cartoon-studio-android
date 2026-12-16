@@ -22,6 +22,7 @@ internal class ProjectDatabase(context: Context) :
         createProjectImagesTable(db)
         createAnimatedObjectTables(db)
         addGlowColumns(db)
+        addGlowMaskColumns(db)
         createRigTables(db)
         createRigAttachmentTable(db)
     }
@@ -171,6 +172,11 @@ internal class ProjectDatabase(context: Context) :
         db.execSQL("ALTER TABLE image_keyframes ADD COLUMN glow_intensity REAL NOT NULL DEFAULT 0.8")
     }
 
+    private fun addGlowMaskColumns(db: SQLiteDatabase) {
+        db.execSQL("ALTER TABLE project_images ADD COLUMN glow_mask TEXT NOT NULL DEFAULT ''")
+        db.execSQL("ALTER TABLE animated_objects ADD COLUMN glow_mask TEXT NOT NULL DEFAULT ''")
+    }
+
     private fun createRigTables(db: SQLiteDatabase) {
         db.execSQL(
             """CREATE TABLE rig_joints (
@@ -287,10 +293,11 @@ internal class ProjectDatabase(context: Context) :
             db.execSQL("ALTER TABLE image_keyframes ADD COLUMN opacity REAL NOT NULL DEFAULT 1")
         }
         if (oldVersion < 16) addGlowColumns(db)
+        if (oldVersion < 17) addGlowMaskColumns(db)
     }
 
     companion object {
         private const val DATABASE_NAME = "cartoon_studio_projects.db"
-        private const val DATABASE_VERSION = 16
+        private const val DATABASE_VERSION = 17
     }
 }
