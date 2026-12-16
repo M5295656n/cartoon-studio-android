@@ -879,8 +879,29 @@ class ProjectRepository(context: Context) {
             put("height", image.height)
             put("rotation", image.rotation)
             put("opacity", image.opacity)
+            put("glow_intensity", image.glowIntensity.coerceIn(0f, 1f))
             put("created_at", System.currentTimeMillis())
         }
+
+    fun updateImageGlow(projectId: String, image: ProjectImage) {
+        require(image.projectId == projectId) { "Объект относится к другому проекту" }
+        require(image.glowIntensity.isFinite() && image.glowIntensity in 0f..1f) { "Неверная интенсивность свечения" }
+        require(image.glowRadius.isFinite() && image.glowRadius in 0.02f..0.18f) { "Неверный радиус свечения" }
+        val values = ContentValues().apply {
+            put("glow_enabled", if (image.glowEnabled) 1 else 0)
+            put("glow_color", image.glowColor)
+            put("glow_intensity", image.glowIntensity)
+            put("glow_radius", image.glowRadius)
+        }
+        val db = database.writableDatabase
+        val updated = if (image.animationObjectId != null) {
+            db.update("animated_objects", values, "id = ? AND project_id = ?", arrayOf(image.animationObjectId, projectId))
+        } else {
+            db.update("project_images", values, "id = ? AND project_id = ?", arrayOf(image.id, projectId))
+        }
+        check(updated == 1) { "Объект не найден" }
+        touchProject(projectId)
+    }
 
     fun getImages(projectId: String, frameId: String): List<ProjectImage> {
         val result = mutableListOf<ProjectImage>()
@@ -919,7 +940,11 @@ class ProjectRepository(context: Context) {
                 c.getFloat(c.getColumnIndexOrThrow("height")),
                 c.getFloat(c.getColumnIndexOrThrow("rotation")),
                 displayName = c.getString(c.getColumnIndexOrThrow("display_name")),
-                opacity = c.getFloat(c.getColumnIndexOrThrow("opacity"))
+                opacity = c.getFloat(c.getColumnIndexOrThrow("opacity")),
+                glowEnabled = c.getInt(c.getColumnIndexOrThrow("glow_enabled")) == 1,
+                glowColor = c.getLong(c.getColumnIndexOrThrow("glow_color")),
+                glowIntensity = c.getFloat(c.getColumnIndexOrThrow("glow_intensity")),
+                glowRadius = c.getFloat(c.getColumnIndexOrThrow("glow_radius"))
             )
         }
 
@@ -941,7 +966,7 @@ class ProjectRepository(context: Context) {
                 val objectId = objectCursor.getString(objectCursor.getColumnIndexOrThrow("id"))
                 val keyframes = mutableListOf<ImageTransformKeyframe>()
                 val keys = db.rawQuery(
-                    """SELECT k.x, k.y, k.width, k.height, k.rotation, k.opacity, f.position
+                    """SELECT k.x, k.y, k.width, k.height, k.rotation, k.opacity, k.glow_intensity, f.position
                        FROM image_keyframes k
                        INNER JOIN animation_frames f ON f.id = k.frame_id
                        WHERE k.animated_object_id = ? AND f.scene_id = ?
@@ -950,13 +975,14 @@ class ProjectRepository(context: Context) {
                 )
                 keys.use { keyCursor ->
                     while (keyCursor.moveToNext()) keyframes += ImageTransformKeyframe(
-                        framePosition = keyCursor.getInt(6),
+                        framePosition = keyCursor.getInt(7),
                         x = keyCursor.getFloat(0),
                         y = keyCursor.getFloat(1),
                         width = keyCursor.getFloat(2),
                         height = keyCursor.getFloat(3),
                         rotation = keyCursor.getFloat(4),
-                        opacity = keyCursor.getFloat(5)
+                        opacity = keyCursor.getFloat(5),
+                        glowIntensity = keyCursor.getFloat(6)
                     )
                 }
                 val transform = ProjectImageAnimation.evaluate(keyframes, framePosition) ?: continue
@@ -974,7 +1000,11 @@ class ProjectRepository(context: Context) {
                     opacity = transform.opacity,
                     animationObjectId = objectId,
                     rigAttachment = attachments[objectId],
-                    displayName = objectCursor.getString(objectCursor.getColumnIndexOrThrow("display_name"))
+                    displayName = objectCursor.getString(objectCursor.getColumnIndexOrThrow("display_name")),
+                    glowEnabled = objectCursor.getInt(objectCursor.getColumnIndexOrThrow("glow_enabled")) == 1,
+                    glowColor = objectCursor.getLong(objectCursor.getColumnIndexOrThrow("glow_color")),
+                    glowIntensity = transform.glowIntensity,
+                    glowRadius = objectCursor.getFloat(objectCursor.getColumnIndexOrThrow("glow_radius"))
                 )
             }
         }
