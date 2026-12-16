@@ -100,9 +100,22 @@ private fun createGlowPreview(path: String, color: Long, radiusFraction: Float, 
     var source: Bitmap? = null
     var output: Bitmap? = null
     return try {
-        source = decodeProjectImage(path) ?: return null
-        val radius = (minOf(source.width, source.height) * radiusFraction).coerceIn(2f, 80f)
-        val padding = (radius * 2f).toInt().coerceAtLeast(4)
+        // Glow is an optional visual effect. Keep its temporary bitmap much smaller
+        // than the editor source bitmap so enabling it cannot duplicate a huge image
+        // in memory on mid-range Android devices.
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeFile(path, bounds)
+        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
+        var sampleSize = 1
+        while (bounds.outWidth / sampleSize > 1024 || bounds.outHeight / sampleSize > 1024) {
+            sampleSize *= 2
+        }
+        source = BitmapFactory.decodeFile(path, BitmapFactory.Options().apply {
+            inSampleSize = sampleSize
+            inPreferredConfig = Bitmap.Config.ARGB_8888
+        }) ?: return null
+        val radius = (minOf(source.width, source.height) * radiusFraction).coerceIn(2f, 40f)
+        val padding = (radius * 1.5f).toInt().coerceIn(4, 60)
         output = Bitmap.createBitmap(
             source.width + padding * 2,
             source.height + padding * 2,
@@ -332,7 +345,7 @@ fun ProjectEditorScreen(project: StudioProject, repository: ProjectRepository, o
     val glowTargets = imagePreviews[currentFrame?.id].orEmpty()
         .filter { it.glowEnabled }
         .distinctBy { glowCacheKey(it) }
-        .take(2)
+        .take(1)
     val glowSignature = glowTargets.joinToString(";") { glowCacheKey(it) }
     LaunchedEffect(currentFrame?.id, glowSignature) {
         delay(120)
