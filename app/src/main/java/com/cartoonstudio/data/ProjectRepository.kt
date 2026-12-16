@@ -950,7 +950,7 @@ class ProjectRepository(context: Context) {
                 )
                 keys.use { keyCursor ->
                     while (keyCursor.moveToNext()) keyframes += ImageTransformKeyframe(
-                        framePosition = keyCursor.getInt(5),
+                        framePosition = keyCursor.getInt(6),
                         x = keyCursor.getFloat(0),
                         y = keyCursor.getFloat(1),
                         width = keyCursor.getFloat(2),
