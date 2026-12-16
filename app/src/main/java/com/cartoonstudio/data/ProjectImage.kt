@@ -12,5 +12,6 @@ data class ProjectImage(
     val height: Float,
     val rotation: Float = 0f,
     val animationObjectId: String? = null,
-    val rigAttachment: RigAttachment? = null
+    val rigAttachment: RigAttachment? = null,
+    val displayName: String = ""
 )
