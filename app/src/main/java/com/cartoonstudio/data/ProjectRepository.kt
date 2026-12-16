@@ -1342,7 +1342,11 @@ class ProjectRepository(context: Context) {
     }
 
     private fun touchProject(id: String) {
-        database.writableDatabase.update("projects", ContentValues().apply { put("updated_at", System.currentTimeMillis()) }, "id = ?", arrayOf(id))
+        val now = System.currentTimeMillis()
+        database.writableDatabase.execSQL(
+            "UPDATE projects SET updated_at = CASE WHEN updated_at >= ? THEN updated_at + 1 ELSE ? END WHERE id = ?",
+            arrayOf(now, now, id)
+        )
     }
 
     private fun getById(id: String): StudioProject? {
