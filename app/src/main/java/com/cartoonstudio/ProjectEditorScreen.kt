@@ -1,6 +1,12 @@
 package com.cartoonstudio
 
+import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.BlurMaskFilter
+import android.graphics.Canvas as AndroidCanvas
+import android.graphics.Paint
+import android.graphics.PorterDuff
+import android.graphics.PorterDuffColorFilter
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Canvas
@@ -68,9 +74,31 @@ private fun decodeProjectImage(path: String): android.graphics.Bitmap? {
     }
     return BitmapFactory.decodeFile(path, BitmapFactory.Options().apply {
         inSampleSize = sampleSize
-        inPreferredConfig = android.graphics.Bitmap.Config.ARGB_8888
+        inPreferredConfig = Bitmap.Config.ARGB_8888
     })
 }
+
+private fun createGlowPreview(path: String, color: Long, radiusFraction: Float): Bitmap? {
+    val source = decodeProjectImage(path) ?: return null
+    val radius = (minOf(source.width, source.height) * radiusFraction).coerceIn(2f, 80f)
+    val padding = (radius * 2f).toInt().coerceAtLeast(4)
+    val output = Bitmap.createBitmap(
+        source.width + padding * 2,
+        source.height + padding * 2,
+        Bitmap.Config.ARGB_8888
+    )
+    val canvas = AndroidCanvas(output)
+    val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply {
+        maskFilter = BlurMaskFilter(radius, BlurMaskFilter.Blur.NORMAL)
+        colorFilter = PorterDuffColorFilter(color.toInt(), PorterDuff.Mode.SRC_IN)
+    }
+    canvas.drawBitmap(source, padding.toFloat(), padding.toFloat(), paint)
+    source.recycle()
+    return output
+}
+
+private fun glowCacheKey(image: ProjectImage): String =
+    "undefined|undefined|undefined|undefined"
 
 private val EditorBackground = Color(0xFF10131B)
 private val EditorPanel = Color(0xFF1B2130)
@@ -125,6 +153,7 @@ fun ProjectEditorScreen(project: StudioProject, repository: ProjectRepository, o
     var objectTracks by remember { mutableStateOf<List<AnimatedObjectTrack>>(emptyList()) }
     var keyframeNotice by remember { mutableStateOf<String?>(null) }
     var decodedImages by remember { mutableStateOf<Map<String, ImageBitmap>>(emptyMap()) }
+    var glowPreviews by remember { mutableStateOf<Map<String, ImageBitmap>>(emptyMap()) }
     val context = LocalContext.current
     var frameIndex by remember { mutableIntStateOf(0) }
     var playbackPosition by remember { mutableFloatStateOf(0f) }
@@ -245,6 +274,18 @@ fun ProjectEditorScreen(project: StudioProject, repository: ProjectRepository, o
             catch (e: Exception) { error = e.message ?: "Не удалось загрузить скелет" }
         }
     }
+    val glowTargets = imagePreviews.values.flatten().filter { it.glowEnabled }.distinctBy { glowCacheKey(it) }
+    val glowSignature = glowTargets.joinToString(";") { glowCacheKey(it) }
+    LaunchedEffect(glowSignature) {
+        val generated = withContext(Dispatchers.IO) {
+            glowTargets.mapNotNull { image ->
+                createGlowPreview(image.filePath, image.glowColor, image.glowRadius)
+                    ?.let { glowCacheKey(image) to it.asImageBitmap() }
+            }.toMap()
+        }
+        glowPreviews = generated
+    }
+
     LaunchedEffect(currentFrame?.id) { redoStrokes = emptyList() }
     LaunchedEffect(currentFrame?.id, isPlaying) {
         // During playback, use the already loaded frame cache. Reading SQLite for
@@ -564,6 +605,18 @@ fun ProjectEditorScreen(project: StudioProject, repository: ProjectRepository, o
                                 RigAttachmentTransform.evaluate(image, it, rigJoints, size.width, size.height)
                             }
                             val drawPart: DrawScope.() -> Unit = {
+                                val glowBitmap = if (image.glowEnabled) glowPreviews[glowCacheKey(image)] else null
+                                if (glowBitmap != null) {
+                                    val padX = (glowBitmap.width - bitmap.width) * 0.5f * width / bitmap.width
+                                    val padY = (glowBitmap.height - bitmap.height) * 0.5f * height / bitmap.height
+                                    drawImage(
+                                        image = glowBitmap,
+                                        dstOffset = IntOffset((left - padX).toInt(), (top - padY).toInt()),
+                                        dstSize = IntSize((width + padX * 2f).toInt().coerceAtLeast(1),
+                                            (height + padY * 2f).toInt().coerceAtLeast(1)),
+                                        alpha = image.glowIntensity.coerceIn(0f, 1f)
+                                    )
+                                }
                                 drawImage(
                                     image = bitmap,
                                     dstOffset = IntOffset(left.toInt(), top.toInt()),
