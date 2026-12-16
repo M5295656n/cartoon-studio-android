@@ -13,9 +13,11 @@ internal class ProjectDatabase(context: Context) :
 
     override fun onCreate(db: SQLiteDatabase) {
         createProjects(db)
+        createProjectScenesTable(db)
         createCharacterLibraryTable(db)
         createEditorTables(db)
         createAnimationTables(db)
+        addSceneReferenceColumn(db)
         addFrameReferenceColumn(db)
         createProjectImagesTable(db)
         createAnimatedObjectTables(db)
@@ -83,6 +85,11 @@ internal class ProjectDatabase(context: Context) :
             )""".trimIndent()
         )
         db.execSQL("CREATE INDEX index_frames_project_position ON animation_frames(project_id, position)")
+    }
+
+    private fun addSceneReferenceColumn(db: SQLiteDatabase) {
+        db.execSQL("ALTER TABLE animation_frames ADD COLUMN scene_id TEXT REFERENCES project_scenes(id) ON DELETE CASCADE")
+        db.execSQL("CREATE INDEX index_frames_scene_position ON animation_frames(project_id, scene_id, position)")
     }
 
     private fun addFrameReferenceColumn(db: SQLiteDatabase) {
@@ -180,6 +187,11 @@ internal class ProjectDatabase(context: Context) :
         db.execSQL("CREATE INDEX index_rig_attachments_joint ON rig_attachments(joint_id)")
     }
 
+    private fun createProjectScenesTable(db: SQLiteDatabase) {
+        db.execSQL("""CREATE TABLE project_scenes (id TEXT NOT NULL PRIMARY KEY, project_id TEXT NOT NULL, name TEXT NOT NULL, position INTEGER NOT NULL, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL, FOREIGN KEY(project_id) REFERENCES projects(id) ON DELETE CASCADE)""".trimIndent())
+        db.execSQL("CREATE INDEX index_project_scenes_project_position ON project_scenes(project_id, position)")
+    }
+
     private fun createCharacterLibraryTable(db: SQLiteDatabase) {
         db.execSQL(
             """CREATE TABLE character_library (
@@ -241,10 +253,24 @@ internal class ProjectDatabase(context: Context) :
             db.execSQL("ALTER TABLE projects ADD COLUMN workspace_type TEXT NOT NULL DEFAULT 'PROJECT'")
             createCharacterLibraryTable(db)
         }
+        if (oldVersion < 14) {
+            createProjectScenesTable(db)
+            db.execSQL("ALTER TABLE animation_frames ADD COLUMN scene_id TEXT REFERENCES project_scenes(id) ON DELETE CASCADE")
+            db.rawQuery("SELECT id FROM projects", null).use { c ->
+                while (c.moveToNext()) {
+                    val projectId = c.getString(0)
+                    val sceneId = java.util.UUID.randomUUID().toString()
+                    val now = System.currentTimeMillis()
+                    db.execSQL("INSERT INTO project_scenes (id, project_id, name, position, created_at, updated_at) VALUES (?, ?, 'Сцена 1', 0, ?, ?)", arrayOf(sceneId, projectId, now, now))
+                    db.execSQL("UPDATE animation_frames SET scene_id = ? WHERE project_id = ? AND scene_id IS NULL", arrayOf(sceneId, projectId))
+                }
+            }
+            db.execSQL("CREATE INDEX index_frames_scene_position ON animation_frames(project_id, scene_id, position)")
+        }
     }
 
     companion object {
         private const val DATABASE_NAME = "cartoon_studio_projects.db"
-        private const val DATABASE_VERSION = 13
+        private const val DATABASE_VERSION = 14
     }
 }
