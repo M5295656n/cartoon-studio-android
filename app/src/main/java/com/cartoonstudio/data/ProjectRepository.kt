@@ -219,6 +219,7 @@ class ProjectRepository(context: Context) {
             }, "id = ?", arrayOf(projectId))
             db.setTransactionSuccessful()
         } finally { db.endTransaction() }
+        touchProject(projectId)
     }
 
     fun deleteCharacter(characterId: String) {
@@ -392,12 +393,15 @@ class ProjectRepository(context: Context) {
             "character_library", ContentValues().apply { put("name", cleanName); put("updated_at", System.currentTimeMillis()) },
             "project_id = ?", arrayOf(projectId)
         )
+        touchProject(projectId)
     }
 
-    fun rename(id: String, newName: String) {        val cleanName = newName.trim()
+    fun rename(id: String, newName: String) {
+        val cleanName = newName.trim()
         require(cleanName.isNotEmpty()) { "Название проекта не может быть пустым" }
-        val values = ContentValues().apply { put("name", cleanName); put("updated_at", System.currentTimeMillis()) }
+        val values = ContentValues().apply { put("name", cleanName) }
         check(database.writableDatabase.update("projects", values, "id = ?", arrayOf(id)) == 1) { "Проект не найден" }
+        touchProject(id)
     }
 
     fun duplicate(id: String): StudioProject {
@@ -414,7 +418,7 @@ class ProjectRepository(context: Context) {
 
     fun markOpened(id: String): StudioProject {
         val now = System.currentTimeMillis()
-        val values = ContentValues().apply { put("last_opened_at", now); put("updated_at", now) }
+        val values = ContentValues().apply { put("last_opened_at", now) }
         check(database.writableDatabase.update("projects", values, "id = ?", arrayOf(id)) == 1) { "Проект не найден" }
         return getById(id) ?: error("Не удалось открыть проект")
     }
@@ -490,16 +494,19 @@ class ProjectRepository(context: Context) {
         require(clean.isNotEmpty()) { "Название слоя не может быть пустым" }
         val values = ContentValues().apply { put("name", clean) }
         check(database.writableDatabase.update("project_layers", values, "id = ?", arrayOf(layerId)) == 1) { "Слой не найден" }
+        touchProjectForLayer(layerId)
     }
 
     fun setLayerVisibility(layerId: String, visible: Boolean) {
         val values = ContentValues().apply { put("is_visible", if (visible) 1 else 0) }
         check(database.writableDatabase.update("project_layers", values, "id = ?", arrayOf(layerId)) == 1) { "Слой не найден" }
+        touchProjectForLayer(layerId)
     }
 
     fun setLayerLocked(layerId: String, locked: Boolean) {
         val values = ContentValues().apply { put("is_locked", if (locked) 1 else 0) }
         check(database.writableDatabase.update("project_layers", values, "id = ?", arrayOf(layerId)) == 1) { "Слой не найден" }
+        touchProjectForLayer(layerId)
     }
 
     fun moveImageToLayer(projectId: String, imageId: String, layerId: String) {
@@ -768,6 +775,7 @@ class ProjectRepository(context: Context) {
         check(database.writableDatabase.update("projects", values, "id = ?", arrayOf(projectId)) == 1) {
             "Проект не найден"
         }
+        touchProject(projectId)
     }
 
     fun moveFrame(projectId: String, frameId: String, direction: Int) {
@@ -1338,6 +1346,16 @@ class ProjectRepository(context: Context) {
             }
             db.setTransactionSuccessful()
         } finally { db.endTransaction() }
+        touchProject(projectId)
+    }
+
+    private fun touchProjectForLayer(layerId: String) {
+        val projectId = database.readableDatabase.query(
+            "project_layers", arrayOf("project_id"), "id = ?", arrayOf(layerId), null, null, null
+        ).use { cursor ->
+            check(cursor.moveToFirst()) { "Слой не найден" }
+            cursor.getString(0)
+        }
         touchProject(projectId)
     }
 
