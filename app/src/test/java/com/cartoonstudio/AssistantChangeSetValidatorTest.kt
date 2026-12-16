@@ -15,7 +15,8 @@ class AssistantChangeSetValidatorTest {
         sceneIds = setOf("scene-1"),
         layerIds = setOf("layer-1"),
         frameRate = 24,
-        maxFramePosition = 240
+        maxFramePosition = 240,
+        sceneFrameCounts = mapOf("scene-1" to 241)
     )
 
     @Test
@@ -73,6 +74,37 @@ class AssistantChangeSetValidatorTest {
             AssistantChangeSetValidator.validate(changeSet, snapshot)
                 .errors.any { it.contains("уже задан") }
         )
+    }
+
+
+    @Test
+    fun acceptsNewSceneDurationBeforeCameraKeyframes() {
+        val changeSet = AssistantChangeSet(
+            projectId = "project-1",
+            expectedRevision = 7L,
+            commands = listOf(
+                AssistantCommand.CreateScene("scene-new", "Ночной дом", 1),
+                AssistantCommand.EnsureSceneFrameCount("scene-new", 121),
+                AssistantCommand.SetCameraKeyframe("scene-new", 120, 0.5f, 0.5f, 2f)
+            )
+        )
+        assertTrue(AssistantChangeSetValidator.validate(changeSet, snapshot).isValid)
+    }
+
+    @Test
+    fun rejectsCameraKeysOutsideSceneAndAttemptsToShortenExistingScene() {
+        val changeSet = AssistantChangeSet(
+            projectId = "project-1",
+            expectedRevision = 7L,
+            commands = listOf(
+                AssistantCommand.SetCameraKeyframe("scene-1", 300, 0.5f, 0.5f, 2f),
+                AssistantCommand.EnsureSceneFrameCount("scene-1", 100)
+            )
+        )
+        val result = AssistantChangeSetValidator.validate(changeSet, snapshot)
+        assertFalse(result.isValid)
+        assertTrue(result.errors.any { it.contains("длительности выбранной сцены") })
+        assertTrue(result.errors.any { it.contains("сокращать") })
     }
 
     @Test
