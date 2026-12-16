@@ -59,6 +59,7 @@ import com.cartoonstudio.data.StudioCharacter
 import kotlinx.coroutines.Dispatchers
 import androidx.compose.runtime.withFrameNanos
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.util.UUID
@@ -277,6 +278,7 @@ fun ProjectEditorScreen(project: StudioProject, repository: ProjectRepository, o
     val glowTargets = imagePreviews.values.flatten().filter { it.glowEnabled }.distinctBy { glowCacheKey(it) }
     val glowSignature = glowTargets.joinToString(";") { glowCacheKey(it) }
     LaunchedEffect(glowSignature) {
+        delay(120)
         val generated = withContext(Dispatchers.IO) {
             glowTargets.mapNotNull { image ->
                 createGlowPreview(image.filePath, image.glowColor, image.glowRadius)
