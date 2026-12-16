@@ -13,6 +13,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
@@ -28,6 +29,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.Path
@@ -224,6 +226,8 @@ fun ProjectEditorScreen(project: StudioProject, repository: ProjectRepository, o
     var glowMaskMode by remember { mutableStateOf(false) }
     var glowMaskDraft by remember { mutableStateOf<List<NormalizedPoint>>(emptyList()) }
     var glowMaskBrush by remember { mutableFloatStateOf(0.06f) }
+    var glowMaskZoom by remember { mutableFloatStateOf(1f) }
+    var glowMaskPan by remember { mutableStateOf(Offset.Zero) }
     val context = LocalContext.current
     var frameIndex by remember { mutableIntStateOf(0) }
     var playbackPosition by remember { mutableFloatStateOf(0f) }
@@ -349,7 +353,6 @@ fun ProjectEditorScreen(project: StudioProject, repository: ProjectRepository, o
     val glowTargets = imagePreviews[currentFrame?.id].orEmpty()
         .filter { it.glowEnabled }
         .distinctBy { glowCacheKey(it) }
-        .take(1)
     val glowSignature = glowTargets.joinToString(";") { glowCacheKey(it) }
     LaunchedEffect(currentFrame?.id, glowSignature) {
         delay(180)
@@ -621,6 +624,22 @@ fun ProjectEditorScreen(project: StudioProject, repository: ProjectRepository, o
                         .background(Color.White, RoundedCornerShape(3.dp))
                         .border(1.dp, Color(0xFF596174), RoundedCornerShape(3.dp))
                         .onSizeChanged { canvasSize = it }
+                        .graphicsLayer {
+                            val zoom = if (glowMaskMode) glowMaskZoom else 1f
+                            scaleX = zoom
+                            scaleY = zoom
+                            translationX = if (glowMaskMode) glowMaskPan.x else 0f
+                            translationY = if (glowMaskMode) glowMaskPan.y else 0f
+                            transformOrigin = androidx.compose.ui.graphics.TransformOrigin.Center
+                        }
+                        .pointerInput(glowMaskMode) {
+                            if (glowMaskMode) {
+                                detectTransformGestures { _, pan, zoom, _ ->
+                                    glowMaskZoom = (glowMaskZoom * zoom).coerceIn(1f, 6f)
+                                    glowMaskPan = glowMaskPan + pan
+                                }
+                            }
+                        }
                         .pointerInput(currentFrame?.id, objectMode, canvasSize, visibleLayerIds, unlockedLayerIds, rigJoints) {
                             if (objectMode && !isPlaying) {
                                 detectTapGestures { point ->
@@ -959,6 +978,8 @@ fun ProjectEditorScreen(project: StudioProject, repository: ProjectRepository, o
                                     objectMode = true
                                     glowMaskMode = !glowMaskMode
                                     glowMaskDraft = emptyList()
+                                    glowMaskZoom = 1f
+                                    glowMaskPan = Offset.Zero
                                 }
                             }) { Text(if (glowMaskMode) "Готово" else "Рисовать маску") }
                             TextButton(onClick = {
@@ -967,8 +988,19 @@ fun ProjectEditorScreen(project: StudioProject, repository: ProjectRepository, o
                             }, enabled = selectedImage.glowMask.isNotBlank()) { Text("Очистить") }
                         }
                         if (glowMaskMode) {
-                            Text("Проведи пальцем по окну или другому участку, который должен светиться. Розовый контур — маска.",
+                            Text("Увеличь область ползунком. Одним пальцем рисуй маску, двумя пальцами увеличивай и перемещай холст. Розовый контур — маска.",
                                 color = Color(0xFFFFB4D2), fontSize = 10.sp)
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text("Масштаб", color = Color.LightGray, fontSize = 11.sp)
+                                Slider(
+                                    modifier = Modifier.weight(1f).padding(horizontal = 8.dp),
+                                    value = glowMaskZoom,
+                                    valueRange = 1f..6f,
+                                    onValueChange = { glowMaskZoom = it }
+                                )
+                                Text("${glowMaskZoom.toInt()}×", color = Color.White, fontSize = 11.sp)
+                                TextButton(onClick = { glowMaskZoom = 1f; glowMaskPan = Offset.Zero }) { Text("Сброс") }
+                            }
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Text("Кисть", color = Color.LightGray, fontSize = 11.sp)
                                 Slider(
