@@ -48,6 +48,9 @@ object AssistantChangeSetJsonCodec {
         val layers = context.layers.joinToString(",") {
             """{"id":${quote(it.id)},"name":${quote(it.name)},"position":${it.position},"visible":${it.visible}}"""
         }
+        val images = context.images.joinToString(",") {
+            """{"id":${quote(it.id)},"displayName":${quote(it.displayName)},"layerName":${quote(it.layerName)},"sceneId":${quote(it.sceneId)},"framePosition":${it.framePosition},"hasGlowMask":${it.hasGlowMask}}"""
+        }
         return bounded(
             """{"protocol":${quote(CONTEXT_PROTOCOL)},"schemaVersion":${context.schemaVersion},"projectId":${quote(context.projectId)},"revision":${context.revision},"projectName":${quote(context.projectName)},"mode":${quote(context.mode)},"frameFormat":${quote(context.frameFormat)},"frameWidth":${context.frameWidth},"frameHeight":${context.frameHeight},"frameRate":${context.frameRate},"maxFramePosition":${context.maxFramePosition},"scenes":[$scenes],"layers":[$layers]}"""
         )
