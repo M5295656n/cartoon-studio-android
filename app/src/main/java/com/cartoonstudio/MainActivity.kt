@@ -1,6 +1,7 @@
 package com.cartoonstudio
 
 import android.os.Bundle
+import android.widget.Toast
 import android.content.Intent
 import android.os.Build
 import android.app.AlertDialog
@@ -13,6 +14,8 @@ import java.io.PrintWriter
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
@@ -34,6 +37,7 @@ import androidx.compose.ui.platform.LocalContext
 import com.cartoonstudio.data.FrameFormat
 import com.cartoonstudio.data.ProjectMode
 import com.cartoonstudio.data.ProjectRepository
+import com.cartoonstudio.data.ProjectPackageExporter
 import com.cartoonstudio.data.StudioCharacter
 import com.cartoonstudio.data.StudioProject
 import kotlinx.coroutines.Dispatchers
@@ -120,6 +124,27 @@ fun CartoonStudioApp() {
     var selectedCharacterProject by remember { mutableStateOf<StudioProject?>(null) }
     var selectedTab by rememberSaveable { mutableStateOf(HomeTab.PROJECTS) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
+    var exportTarget by remember { mutableStateOf<StudioProject?>(null) }
+    val exportLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/zip")
+    ) { uri ->
+        val target = exportTarget
+        exportTarget = null
+        if (uri != null && target != null) {
+            scope.launch {
+                try {
+                    withContext(Dispatchers.IO) {
+                        val output = context.contentResolver.openOutputStream(uri)
+                            ?: error("Не удалось открыть файл для сохранения")
+                        output.use { ProjectPackageExporter(context).export(target.id, it) }
+                    }
+                    Toast.makeText(context, "Проект сохранён в файл", Toast.LENGTH_LONG).show()
+                } catch (error: Exception) {
+                    errorMessage = error.message ?: "Не удалось экспортировать проект"
+                }
+            }
+        }
+    }
 
     suspend fun reloadProjects() {
         projects = withContext(Dispatchers.IO) { repository.getAll() }
@@ -241,6 +266,11 @@ fun CartoonStudioApp() {
                                 try { withContext(Dispatchers.IO) { repository.duplicate(project.id) }; reloadProjects() }
                                 catch (error: Exception) { errorMessage = error.message ?: "Не удалось скопировать проект" }
                             }
+                        },
+                        onExport = { project ->
+                            exportTarget = project
+                            val safeName = project.name.replace(Regex("[\\\\/:*?\"<>|]"), "_").take(60)
+                            exportLauncher.launch("${safeName.ifBlank { "project" }}.cartoonproject")
                         },
                         onDelete = { project ->
                             scope.launch {
