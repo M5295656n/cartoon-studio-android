@@ -409,7 +409,9 @@ fun ProjectEditorScreen(project: StudioProject, repository: ProjectRepository, o
                 y = image.y + (next.y - image.y) * imageProgress,
                 width = image.width + (next.width - image.width) * imageProgress,
                 height = image.height + (next.height - image.height) * imageProgress,
-                rotation = image.rotation + rotationDelta * imageProgress
+                rotation = image.rotation + rotationDelta * imageProgress,
+                glowIntensity = image.glowIntensity +
+                    (next.glowIntensity - image.glowIntensity) * imageProgress
             )
         }
     }
