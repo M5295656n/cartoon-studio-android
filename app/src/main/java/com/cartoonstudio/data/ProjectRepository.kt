@@ -522,9 +522,11 @@ class ProjectRepository(context: Context) {
                 )
                 db.execSQL(
                     """INSERT INTO project_images
-                        (id, project_id, layer_id, frame_id, file_path, x, y, width, height, rotation, created_at)
+                        (id, project_id, layer_id, frame_id, file_path, x, y, width, height, rotation,
+                         opacity, display_name, glow_enabled, glow_color, glow_intensity, glow_radius, created_at)
                         SELECT lower(hex(randomblob(16))), project_id, layer_id, ?, file_path,
-                               x, y, width, height, rotation, ?
+                               x, y, width, height, rotation, opacity, display_name, glow_enabled,
+                               glow_color, glow_intensity, glow_radius, ?
                         FROM project_images WHERE frame_id = ?""".trimIndent(),
                     arrayOf(frame.id, System.currentTimeMillis(), copyFromFrameId)
                 )
@@ -726,6 +728,10 @@ class ProjectRepository(context: Context) {
                 put("layer_id", source.layerId)
                 put("file_path", source.filePath)
                 put("display_name", source.displayName)
+                put("glow_enabled", if (source.glowEnabled) 1 else 0)
+                put("glow_color", source.glowColor)
+                put("glow_intensity", source.glowIntensity)
+                put("glow_radius", source.glowRadius)
                 put("created_at", System.currentTimeMillis())
             })
             db.insertOrThrow("image_keyframes", null, keyframeValues(objectId, frameId, source))
@@ -780,14 +786,14 @@ class ProjectRepository(context: Context) {
                 arrayOf(targetFrameId, projectId)
             ).use { it.moveToFirst() }) { "Кадр назначения не найден" }
             val source = db.rawQuery(
-                """SELECT x, y, width, height, rotation, opacity
+                """SELECT x, y, width, height, rotation, opacity, glow_intensity
                    FROM image_keyframes
                    WHERE animated_object_id = ? AND frame_id = ?""".trimIndent(),
                 arrayOf(objectId, sourceFrameId)
             ).use { cursor ->
                 check(cursor.moveToFirst()) { "На выбранном кадре нет ключевого кадра" }
                 floatArrayOf(cursor.getFloat(0), cursor.getFloat(1), cursor.getFloat(2),
-                    cursor.getFloat(3), cursor.getFloat(4), cursor.getFloat(5))
+                    cursor.getFloat(3), cursor.getFloat(4), cursor.getFloat(5), cursor.getFloat(6))
             }
             check(db.rawQuery(
                 "SELECT id FROM image_keyframes WHERE animated_object_id = ? AND frame_id = ?",
@@ -801,6 +807,7 @@ class ProjectRepository(context: Context) {
                 put("width", source[2]); put("height", source[3])
                 put("rotation", source[4])
                 put("opacity", source[5])
+                put("glow_intensity", source[6])
                 put("created_at", System.currentTimeMillis())
             })
             db.setTransactionSuccessful()
