@@ -36,6 +36,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
 import com.cartoonstudio.data.AssistantChangeSet
 import com.cartoonstudio.data.AssistantChangeSetJsonCodec
 import com.cartoonstudio.data.AssistantUndoToken
