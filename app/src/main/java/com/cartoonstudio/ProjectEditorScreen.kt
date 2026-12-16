@@ -755,6 +755,28 @@ fun ProjectEditorScreen(project: StudioProject, repository: ProjectRepository, o
                                     dstSize = IntSize(width.toInt().coerceAtLeast(1), height.toInt().coerceAtLeast(1)),
                                     alpha = image.opacity.coerceIn(0f, 1f)
                                 )
+                                if (image.id == selectedImageId && objectMode && glowMaskMode) {
+                                    parseGlowMask(image.glowMask).forEach { (brushFraction, points) ->
+                                        val maskPath = Path()
+                                        points.forEachIndexed { index, point ->
+                                            val px = left + point.x * width
+                                            val py = top + point.y * height
+                                            if (index == 0) maskPath.moveTo(px, py) else maskPath.lineTo(px, py)
+                                        }
+                                        drawPath(maskPath, Color(0xFFFF4081).copy(alpha = 0.72f),
+                                            style = Stroke(width = (minOf(width, height) * brushFraction).coerceAtLeast(2f), cap = StrokeCap.Round))
+                                    }
+                                    if (glowMaskDraft.size > 1) {
+                                        val draftPath = Path()
+                                        glowMaskDraft.forEachIndexed { index, point ->
+                                            val px = left + point.x * width
+                                            val py = top + point.y * height
+                                            if (index == 0) draftPath.moveTo(px, py) else draftPath.lineTo(px, py)
+                                        }
+                                        drawPath(draftPath, Color(0xFFFF4081),
+                                            style = Stroke(width = (minOf(width, height) * glowMaskBrush).coerceAtLeast(2f), cap = StrokeCap.Round))
+                                    }
+                                }
                                 if (image.id == selectedImageId && objectMode) {
                                     drawRect(
                                         color = Color(0xFF6D5AE6),
@@ -902,6 +924,36 @@ fun ProjectEditorScreen(project: StudioProject, repository: ProjectRepository, o
                         }
                     }
                     if (selectedImage.glowEnabled) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text("Область свечения", color = Color.LightGray, fontSize = 11.sp, modifier = Modifier.weight(1f))
+                            TextButton(onClick = {
+                                if (selectedImage.rigAttachment != null) {
+                                    error = "Маска для частей, привязанных к скелету, пока недоступна"
+                                } else {
+                                    objectMode = true
+                                    glowMaskMode = !glowMaskMode
+                                    glowMaskDraft = emptyList()
+                                }
+                            }) { Text(if (glowMaskMode) "Готово" else "Рисовать маску") }
+                            TextButton(onClick = {
+                                changeSelectedGlow({ it.copy(glowMask = "") }, persist = true)
+                                glowMaskDraft = emptyList()
+                            }, enabled = selectedImage.glowMask.isNotBlank()) { Text("Очистить") }
+                        }
+                        if (glowMaskMode) {
+                            Text("Проведи пальцем по окну или другому участку, который должен светиться. Розовый контур — маска.",
+                                color = Color(0xFFFFB4D2), fontSize = 10.sp)
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text("Кисть", color = Color.LightGray, fontSize = 11.sp)
+                                Slider(
+                                    modifier = Modifier.weight(1f).padding(horizontal = 8.dp),
+                                    value = glowMaskBrush,
+                                    valueRange = 0.02f..0.18f,
+                                    onValueChange = { glowMaskBrush = it }
+                                )
+                                Text((glowMaskBrush * 100).toInt().toString() + "%", color = Color.White, fontSize = 11.sp)
+                            }
+                        }
                         Text("Цвет", color = Color.LightGray, fontSize = 11.sp)
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                             listOf(0xFFFFC857L, 0xFFFFFFFFL, 0xFF80DEEA, 0xFFFF80AB, 0xFF90CAF9, 0xFFFF7043L).forEach { color ->
