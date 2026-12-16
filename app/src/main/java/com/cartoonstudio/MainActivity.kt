@@ -166,6 +166,9 @@ fun CartoonStudioApp() {
                         }
                     }
                     val decoded = AssistantChangeSetJsonCodec.decode(json)
+                    require(decoded.projectId == targetId) {
+                        "Командный файл относится к другому проекту"
+                    }
                     val validation = withContext(Dispatchers.IO) {
                         repository.validateAssistantChangeSet(decoded)
                     }
