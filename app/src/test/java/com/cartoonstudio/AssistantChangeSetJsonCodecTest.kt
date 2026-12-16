@@ -16,6 +16,7 @@ class AssistantChangeSetJsonCodecTest {
             AssistantCommand.EnsureSceneFrameCount("scene-new", 121),
             AssistantCommand.SetLayerVisibility("layer-1", false),
             AssistantCommand.SetCameraKeyframe("scene-1", 120, 0.45f, 0.6f, 2.25f, -4f),
+            AssistantCommand.SetImageGlowMask("image-1", "scene-1", 0, "0.08@0.2,0.2;0.8,0.2|0.08@0.2,0.3;0.8,0.3"),
             AssistantCommand.AnimateImageGlow("image-1", "scene-1", 0, 120, 0.85f, 0xFFFFB45AL, 0.08f)
         )
     )
