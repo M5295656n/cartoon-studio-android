@@ -49,6 +49,131 @@ class ProjectRepository(context: Context) {
         return character
     }
 
+    fun importCharacterIntoProject(characterId: String, targetProjectId: String, targetFrameId: String): Int {
+        val db = database.writableDatabase
+        val character = db.query(
+            "character_library", arrayOf("name", "project_id"), "id = ?",
+            arrayOf(characterId), null, null, null
+        ).use { cursor ->
+            check(cursor.moveToFirst()) { "Персонаж не найден в библиотеке" }
+            cursor.getString(0) to cursor.getString(1)
+        }
+        val characterName = character.first
+        val sourceProjectId = character.second
+        require(sourceProjectId != targetProjectId) { "Нельзя импортировать персонажа в его собственную рабочую область" }
+        val targetType = db.query(
+            "projects", arrayOf("workspace_type"), "id = ?", arrayOf(targetProjectId), null, null, null
+        ).use { cursor ->
+            check(cursor.moveToFirst()) { "Проект не найден" }
+            cursor.getString(0)
+        }
+        require(targetType == "PROJECT") { "Персонажа можно добавлять только в мультпроект" }
+        val sourceFrameId = getFrames(sourceProjectId).firstOrNull()?.id
+            ?: error("У персонажа нет исходного кадра")
+        check(getFrames(targetProjectId).any { it.id == targetFrameId }) { "Кадр назначения не найден" }
+        val sourceLayers = getLayers(sourceProjectId)
+        val sourceParts = getImages(sourceProjectId, sourceFrameId)
+        require(sourceParts.isNotEmpty()) { "В персонаже пока нет подготовленных частей тела" }
+        val sourceJoints = getRigJoints(sourceProjectId)
+        val targetLayers = getLayers(targetProjectId)
+        var nextLayerPosition = (targetLayers.maxOfOrNull { it.position } ?: -1) + 1
+        val layerIds = sourceLayers.associate { it.id to UUID.randomUUID().toString() }
+        val objectIds = sourceParts.filter { it.animationObjectId != null }
+            .associate { it.animationObjectId!! to UUID.randomUUID().toString() }
+        val jointIds = sourceJoints.associate { it.id to UUID.randomUUID().toString() }
+        val now = System.currentTimeMillis()
+
+        db.beginTransaction()
+        try {
+            sourceLayers.forEach { layer ->
+                val newId = layerIds.getValue(layer.id)
+                val label = layer.name.ifBlank { "Слой" }
+                db.insertOrThrow("project_layers", null, ContentValues().apply {
+                    put("id", newId)
+                    put("project_id", targetProjectId)
+                    put("name", "$characterName · $label")
+                    put("position", nextLayerPosition++)
+                    put("is_visible", if (layer.visible) 1 else 0)
+                    put("is_locked", 0)
+                    put("created_at", now)
+                })
+            }
+            if (sourceLayers.isEmpty()) {
+                val newId = UUID.randomUUID().toString()
+                db.insertOrThrow("project_layers", null, ContentValues().apply {
+                    put("id", newId); put("project_id", targetProjectId)
+                    put("name", characterName); put("position", nextLayerPosition)
+                    put("is_visible", 1); put("is_locked", 0); put("created_at", now)
+                })
+            }
+
+            // Insert every joint first without a parent; assign the hierarchy in a second pass.
+            sourceJoints.forEach { joint ->
+                db.insertOrThrow("rig_joints", null, ContentValues().apply {
+                    put("id", jointIds.getValue(joint.id))
+                    put("project_id", targetProjectId)
+                    put("name", "$characterName · ${joint.name}")
+                    putNull("parent_id")
+                    put("x", joint.x); put("y", joint.y)
+                })
+            }
+            sourceJoints.forEach { joint ->
+                val parent = joint.parentId?.let { jointIds[it] }
+                if (parent != null) {
+                    db.update("rig_joints", ContentValues().apply { put("parent_id", parent) },
+                        "id = ?", arrayOf(jointIds.getValue(joint.id)))
+                }
+            }
+
+            sourceParts.forEach { part ->
+                val targetLayerId = layerIds[part.layerId]
+                    ?: targetLayers.firstOrNull()?.id
+                    ?: error("Не найден слой для части персонажа")
+                val newObjectId = part.animationObjectId?.let { objectIds[it] }
+                if (newObjectId != null) {
+                    db.insertOrThrow("animated_objects", null, ContentValues().apply {
+                        put("id", newObjectId); put("project_id", targetProjectId)
+                        put("layer_id", targetLayerId); put("file_path", part.filePath)
+                        put("display_name", part.displayName.ifBlank { part.filePath.substringAfterLast('/') })
+                        put("created_at", now)
+                    })
+                    db.insertOrThrow("image_keyframes", null, ContentValues().apply {
+                        put("id", UUID.randomUUID().toString())
+                        put("animated_object_id", newObjectId); put("frame_id", targetFrameId)
+                        put("x", part.x); put("y", part.y); put("width", part.width)
+                        put("height", part.height); put("rotation", part.rotation)
+                        put("created_at", now)
+                    })
+                    val attachment = part.rigAttachment
+                    if (attachment != null) {
+                        val targetJointId = jointIds[attachment.jointId]
+                        if (targetJointId != null) {
+                            db.insertOrThrow("rig_attachments", null, ContentValues().apply {
+                                put("animated_object_id", newObjectId); put("joint_id", targetJointId)
+                                put("pivot_x", attachment.pivotX); put("pivot_y", attachment.pivotY)
+                                put("rest_angle", attachment.restAngle); put("created_at", now)
+                            })
+                        }
+                    }
+                } else {
+                    db.insertOrThrow("project_images", null, ContentValues().apply {
+                        put("id", UUID.randomUUID().toString())
+                        put("project_id", targetProjectId); put("layer_id", targetLayerId)
+                        put("frame_id", targetFrameId); put("file_path", part.filePath)
+                        put("x", part.x); put("y", part.y); put("width", part.width)
+                        put("height", part.height); put("rotation", part.rotation)
+                        put("display_name", part.displayName); put("created_at", now)
+                    })
+                }
+            }
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
+        }
+        touchProject(targetProjectId)
+        return sourceParts.size
+    }
+
     fun getCharacterProject(characterId: String): StudioProject {
         val projectId = database.readableDatabase.query(
             "character_library", arrayOf("project_id"), "id = ?", arrayOf(characterId), null, null, null
