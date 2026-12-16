@@ -152,11 +152,16 @@ private fun createGlowPreview(path: String, color: Long, radiusFraction: Float, 
         } else {
             // Default mode: blur the imported image's own alpha silhouette.
             // Transparent PNGs glow around the actual object without requiring a hand-drawn mask.
-            val glowPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply {
-                colorFilter = PorterDuffColorFilter(color.toInt(), PorterDuff.Mode.SRC_IN)
-                maskFilter = BlurMaskFilter(radius, BlurMaskFilter.Blur.NORMAL)
+            val alphaMask = source.extractAlpha()
+            try {
+                val glowPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply {
+                    colorFilter = PorterDuffColorFilter(color.toInt(), PorterDuff.Mode.SRC_IN)
+                    maskFilter = BlurMaskFilter(radius, BlurMaskFilter.Blur.NORMAL)
+                }
+                canvas.drawBitmap(alphaMask, padding.toFloat(), padding.toFloat(), glowPaint)
+            } finally {
+                alphaMask.recycle()
             }
-            canvas.drawBitmap(source, padding.toFloat(), padding.toFloat(), glowPaint)
         }
         output
     } catch (_: OutOfMemoryError) {
