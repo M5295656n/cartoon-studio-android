@@ -365,9 +365,7 @@ fun ProjectEditorScreen(project: StudioProject, repository: ProjectRepository, o
                     }
                 },
                 navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.Default.ArrowBack, "Назад") } },
-                actions = {
-                    TextButton(onClick = { showRigging = true }, enabled = !isPlaying) { Text("Риг", color = Color(0xFFFFC857)) }
-                },
+                actions = {},
                 colors = TopAppBarDefaults.topAppBarColors(containerColor = EditorBackground, titleContentColor = Color.White)
             )
         }
@@ -611,33 +609,6 @@ fun ProjectEditorScreen(project: StudioProject, repository: ProjectRepository, o
                     horizontalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
                     Text("ОБЪЕКТ", color = Color.LightGray, fontSize = 10.sp)
-                    if (selectedImage.rigAttachment == null) {
-                        TextButton(
-                            onClick = {
-                                rigBindingJointId = rigJoints.firstOrNull { it.id == "left_shoulder" }?.id
-                                    ?: rigJoints.firstOrNull()?.id.orEmpty()
-                                rigPivotPreset = "top"
-                                showRigBindingDialog = true
-                            },
-                            enabled = rigJoints.isNotEmpty() && !isPlaying
-                        ) { Text("Привязать к суставу") }
-                    } else {
-                        TextButton(
-                            onClick = {
-                                val objectId = selectedImage.animationObjectId ?: return@TextButton
-                                scope.launch {
-                                    try {
-                                        withContext(Dispatchers.IO) { repository.unbindImageFromJoint(project.id, objectId) }
-                                        reload()
-                                        keyframeNotice = "Часть персонажа отвязана от скелета"
-                                    } catch (e: Exception) {
-                                        error = e.message ?: "Не удалось отвязать часть персонажа"
-                                    }
-                                }
-                            },
-                            enabled = !isPlaying
-                        ) { Text("Отвязать") }
-                    }
                     if (selectedImage.animationObjectId == null) {
                         TextButton(onClick = {
                             val frameId = currentFrame?.id ?: return@TextButton
