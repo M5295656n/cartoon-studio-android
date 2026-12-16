@@ -76,19 +76,6 @@ fun ProjectsScreen(
         }
     ) { padding ->
         Column(Modifier.fillMaxSize().padding(padding).padding(horizontal = 16.dp)) {
-            Card(
-                colors = CardDefaults.cardColors(containerColor = Panel),
-                shape = RoundedCornerShape(20.dp),
-                modifier = Modifier.fillMaxWidth().padding(top = 12.dp, bottom = 18.dp)
-            ) {
-                Column(Modifier.padding(18.dp)) {
-                    Text("ТВОЯ МУЛЬТСТУДИЯ", color = Accent, fontSize = 11.sp, fontWeight = FontWeight.Bold)
-                    Spacer(Modifier.height(7.dp))
-                    Text("Каждая история — отдельный проект", color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Bold)
-                    Spacer(Modifier.height(6.dp))
-                    Text("Проекты хранятся на телефоне. Их можно открыть, переименовать, копировать и удалить.", color = Color.LightGray, fontSize = 13.sp)
-                }
-            }
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text("ПРОЕКТЫ", color = Color.LightGray, fontSize = 11.sp, fontWeight = FontWeight.Bold)
                 Spacer(Modifier.weight(1f))
