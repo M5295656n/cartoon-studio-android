@@ -354,6 +354,7 @@ class ProjectRepository(context: Context) {
             val createdSceneIds = mutableListOf<String>()
             val previousLayerVisibility = linkedMapOf<String, Boolean>()
             val previousCameraKeyframes = mutableListOf<CameraKeyframe>()
+            val changedCameraKeys = mutableListOf<Pair<String, Int>>()
 
             changeSet.commands.forEach { command ->
                 when (command) {
@@ -383,7 +384,9 @@ class ProjectRepository(context: Context) {
                             check(cursor.moveToFirst()) { "Слой больше не принадлежит проекту" }
                             cursor.getInt(0) == 1
                         }
-                        previousLayerVisibility.putIfAbsent(command.layerId, current)
+                        if (!previousLayerVisibility.containsKey(command.layerId)) {
+                            previousLayerVisibility[command.layerId] = current
+                        }
                         check(db.update(
                             "project_layers",
                             ContentValues().apply { put("is_visible", if (command.visible) 1 else 0) },
@@ -391,6 +394,7 @@ class ProjectRepository(context: Context) {
                         ) == 1) { "Не удалось изменить видимость слоя" }
                     }
                     is AssistantCommand.SetCameraKeyframe -> {
+                        changedCameraKeys += command.sceneId to command.framePosition
                         val previous = getCameraKeyframes(changeSet.projectId, command.sceneId)
                             .firstOrNull { it.framePosition == command.framePosition }
                         if (previous != null) previousCameraKeyframes += previous
@@ -425,6 +429,7 @@ class ProjectRepository(context: Context) {
                 appliedRevision = appliedRevision,
                 createdSceneIds = createdSceneIds,
                 previousLayerVisibility = previousLayerVisibility,
+                changedCameraKeys = changedCameraKeys,
                 previousCameraKeyframes = previousCameraKeyframes
             )
         } finally {
@@ -450,6 +455,13 @@ class ProjectRepository(context: Context) {
                     ContentValues().apply { put("is_visible", if (visible) 1 else 0) },
                     "id = ? AND project_id = ?", arrayOf(layerId, token.projectId)
                 ) == 1) { "Слой для отмены больше не найден" }
+            }
+            token.changedCameraKeys.forEach { (sceneId, framePosition) ->
+                db.delete(
+                    "camera_keyframes",
+                    "project_id = ? AND scene_id = ? AND frame_position = ?",
+                    arrayOf(token.projectId, sceneId, framePosition.toString())
+                )
             }
             token.previousCameraKeyframes.forEach { keyframe ->
                 db.insertWithOnConflict(
