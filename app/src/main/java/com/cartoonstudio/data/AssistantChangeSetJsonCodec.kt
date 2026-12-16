@@ -39,8 +39,8 @@ object AssistantChangeSetJsonCodec {
             "Неподдерживаемая версия контекста проекта"
         }
         require(context.revision >= 0L && context.projectId.isNotBlank()) { "Некорректный контекст проекта" }
-        require(context.scenes.size <= 500 && context.layers.size <= 500) {
-            "Слишком много сцен или слоёв для передачи"
+        require(context.scenes.size <= 500 && context.layers.size <= 500 && context.images.size <= 500) {
+            "Слишком много сцен, слоёв или изображений для передачи"
         }
         val scenes = context.scenes.joinToString(",") {
             """{"id":${quote(it.id)},"name":${quote(it.name)},"position":${it.position},"frameCount":${it.frameCount}}"""
