@@ -325,6 +325,7 @@ class ProjectRepository(context: Context) {
             if (cursor.moveToFirst() && !cursor.isNull(0)) cursor.getInt(0) else 0
         }
         val sceneFrameCounts = linkedMapOf<String, Int>()
+        sceneIds.forEach { sceneFrameCounts[it] = 0 }
         db.rawQuery(
             "SELECT scene_id, MAX(position) FROM animation_frames WHERE project_id = ? AND scene_id IS NOT NULL GROUP BY scene_id",
             arrayOf(projectId)
