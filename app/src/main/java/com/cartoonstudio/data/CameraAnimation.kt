@@ -56,7 +56,7 @@ object CameraAnimation {
     }
 
     private fun CameraKeyframe.toTransform() =
-        CameraTransform(centerX, centerY, zoom, ((rotation % 360f) + 360f) % 360f)
+        CameraTransform(centerX, centerY, zoom.coerceIn(1f, 8f), ((rotation % 360f) + 360f) % 360f)
 
     private fun lerp(a: Float, b: Float, t: Float) = a + (b - a) * t
 }
