@@ -257,6 +257,28 @@ class ProjectRepository(context: Context) {
                 visible = layer.visible
             )
         }
+        val images = mutableListOf<AssistantImageSummary>()
+        database.readableDatabase.rawQuery(
+            """SELECT i.id, i.display_name, l.name, s.id, f.position, i.glow_mask
+               FROM project_images i
+               INNER JOIN project_layers l ON l.id = i.layer_id
+               INNER JOIN animation_frames f ON f.id = i.frame_id
+               INNER JOIN project_scenes s ON s.id = f.scene_id
+               WHERE i.project_id = ?
+               ORDER BY s.position ASC, f.position ASC, i.created_at ASC""".trimIndent(),
+            arrayOf(projectId)
+        ).use { cursor ->
+            while (cursor.moveToNext()) {
+                images += AssistantImageSummary(
+                    id = cursor.getString(0),
+                    displayName = cursor.getString(1).ifBlank { "Изображение ${images.size + 1}" },
+                    layerName = cursor.getString(2),
+                    sceneId = cursor.getString(3),
+                    framePosition = cursor.getInt(4),
+                    hasGlowMask = !cursor.getString(5).isNullOrBlank()
+                )
+            }
+        }
         return AssistantProjectContext(
             projectId = project.id,
             revision = snapshot.revision,
@@ -268,7 +290,8 @@ class ProjectRepository(context: Context) {
             frameRate = project.frameRate,
             maxFramePosition = snapshot.maxFramePosition,
             scenes = scenes,
-            layers = layers
+            layers = layers,
+            images = images
         )
     }
 
@@ -326,6 +349,23 @@ class ProjectRepository(context: Context) {
         }
         val sceneFrameCounts = linkedMapOf<String, Int>()
         sceneIds.forEach { sceneFrameCounts[it] = 0 }
+        val imageSceneIds = linkedMapOf<String, String>()
+        val imageFramePositions = linkedMapOf<String, Int>()
+        val imageIdsWithMasks = linkedSetOf<String>()
+        db.rawQuery(
+            """SELECT i.id, f.scene_id, f.position, i.glow_mask
+               FROM project_images i
+               INNER JOIN animation_frames f ON f.id = i.frame_id
+               WHERE i.project_id = ?""".trimIndent(),
+            arrayOf(projectId)
+        ).use { cursor ->
+            while (cursor.moveToNext()) {
+                val imageId = cursor.getString(0)
+                imageSceneIds[imageId] = cursor.getString(1)
+                imageFramePositions[imageId] = cursor.getInt(2)
+                if (!cursor.getString(3).isNullOrBlank()) imageIdsWithMasks += imageId
+            }
+        }
         db.rawQuery(
             "SELECT scene_id, MAX(position) FROM animation_frames WHERE project_id = ? AND scene_id IS NOT NULL GROUP BY scene_id",
             arrayOf(projectId)
@@ -342,7 +382,10 @@ class ProjectRepository(context: Context) {
             layerIds = layerIds,
             frameRate = project.third,
             maxFramePosition = maxFramePosition,
-            sceneFrameCounts = sceneFrameCounts
+            sceneFrameCounts = sceneFrameCounts,
+            imageSceneIds = imageSceneIds,
+            imageFramePositions = imageFramePositions,
+            imageIdsWithMasks = imageIdsWithMasks
         )
     }
 
