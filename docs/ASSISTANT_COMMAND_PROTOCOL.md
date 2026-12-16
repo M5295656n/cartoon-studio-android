@@ -18,6 +18,7 @@ The first Cartoon Studio assistant workflow uses a manual, offline JSON handoff 
 - **set_layer_visibility**: changes visibility of a layer belonging to the selected project.
 - **ensure_scene_frame_count**: extends a scene with blank frames up to the requested length; it never shortens an existing scene.
 - **set_camera_keyframe**: creates or replaces a camera keyframe for a scene in the selected project.
+- **set_image_glow_mask**: writes assistant-generated vector mask strokes onto a selected static image. Coordinates are normalized to the image bounds, so the assistant can prepare the mask after inspecting the actual image.
 - **animate_image_glow**: converts a masked static image into an animated object and creates a smooth glow-intensity ramp between two frames.
 
 ## Safety guarantees

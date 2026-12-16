@@ -112,6 +112,41 @@ class AssistantChangeSetValidatorTest {
 
 
     @Test
+    fun acceptsAssistantGeneratedMaskBeforeGlowAnimation() {
+        val changeSet = AssistantChangeSet(
+            projectId = "project-1",
+            expectedRevision = 7L,
+            commands = listOf(
+                AssistantCommand.SetImageGlowMask(
+                    "image-1", "scene-1", 0,
+                    "0.08@0.2,0.2;0.8,0.2|0.08@0.2,0.3;0.8,0.3"
+                ),
+                AssistantCommand.AnimateImageGlow(
+                    "image-1", "scene-1", 0, 120, 0.9f, 0xFFFFB45AL, 0.08f
+                )
+            )
+        )
+        val withoutExistingMask = snapshot.copy(imageIdsWithMasks = emptySet())
+        assertTrue(AssistantChangeSetValidator.validate(changeSet, withoutExistingMask).isValid)
+    }
+
+    @Test
+    fun rejectsMalformedAssistantMaskGeometry() {
+        val changeSet = AssistantChangeSet(
+            projectId = "project-1",
+            expectedRevision = 7L,
+            commands = listOf(
+                AssistantCommand.SetImageGlowMask(
+                    "image-1", "scene-1", 0, "0.5@-0.2,0.2;1.4,0.3"
+                )
+            )
+        )
+        val result = AssistantChangeSetValidator.validate(changeSet, snapshot)
+        assertFalse(result.isValid)
+        assertTrue(result.errors.any { it.contains("маска повреждена") })
+    }
+
+    @Test
     fun acceptsMaskedImageGlowAnimationWithinSceneDuration() {
         val changeSet = AssistantChangeSet(
             projectId = "project-1",

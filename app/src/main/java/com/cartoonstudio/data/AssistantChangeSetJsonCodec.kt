@@ -25,6 +25,8 @@ object AssistantChangeSetJsonCodec {
                     """{"type":"ensure_scene_frame_count","sceneId":${quote(command.sceneId)},"frameCount":${command.frameCount}}"""
                 is AssistantCommand.SetCameraKeyframe ->
                     """{"type":"set_camera_keyframe","sceneId":${quote(command.sceneId)},"framePosition":${command.framePosition},"centerX":${command.centerX},"centerY":${command.centerY},"zoom":${command.zoom},"rotation":${command.rotation}}"""
+                is AssistantCommand.SetImageGlowMask ->
+                    """{"type":"set_image_glow_mask","imageId":${quote(command.imageId)},"sceneId":${quote(command.sceneId)},"framePosition":${command.framePosition},"maskStrokes":${quote(command.maskStrokes)}}"""
                 is AssistantCommand.AnimateImageGlow ->
                     """{"type":"animate_image_glow","imageId":${quote(command.imageId)},"sceneId":${quote(command.sceneId)},"startFramePosition":${command.startFramePosition},"endFramePosition":${command.endFramePosition},"targetIntensity":${command.targetIntensity},"glowColor":${command.glowColor},"glowRadius":${command.glowRadius}}"""
             }
@@ -118,6 +120,15 @@ object AssistantChangeSetJsonCodec {
                     centerY = obj.float("centerY"),
                     zoom = obj.float("zoom"),
                     rotation = obj.float("rotation")
+                )
+            }
+            "set_image_glow_mask" -> {
+                obj.requireKeys(setOf("type", "imageId", "sceneId", "framePosition", "maskStrokes"))
+                AssistantCommand.SetImageGlowMask(
+                    imageId = obj.string("imageId", 128),
+                    sceneId = obj.string("sceneId", 128),
+                    framePosition = obj.int("framePosition"),
+                    maskStrokes = obj.string("maskStrokes", AssistantCommandProtocol.MAX_GLOW_MASK_LENGTH)
                 )
             }
             "animate_image_glow" -> {

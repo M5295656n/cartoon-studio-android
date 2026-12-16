@@ -11,6 +11,9 @@ object AssistantCommandProtocol {
     const val SCHEMA_VERSION = 1
     const val MAX_COMMANDS = 100
     const val MAX_SCENE_NAME_LENGTH = 80
+    const val MAX_GLOW_MASK_LENGTH = 64 * 1024
+    const val MAX_GLOW_MASK_STROKES = 64
+    const val MAX_GLOW_MASK_POINTS_PER_STROKE = 512
 }
 
 data class AssistantProjectSnapshot(
@@ -71,6 +74,15 @@ sealed interface AssistantCommand {
             "Изменить положение камеры на кадре $framePosition"
     }
 
+    data class SetImageGlowMask(
+        val imageId: String,
+        val sceneId: String,
+        val framePosition: Int,
+        val maskStrokes: String
+    ) : AssistantCommand {
+        override val description: String = "Установить маску свечения для изображения"
+    }
+
     data class AnimateImageGlow(
         val imageId: String,
         val sceneId: String,
@@ -125,6 +137,8 @@ object AssistantChangeSetValidator {
         val cameraKeys = mutableSetOf<Pair<String, Int>>()
         val frameCountCommands = mutableSetOf<String>()
         val glowAnimations = mutableSetOf<String>()
+        val effectiveMaskedImages = snapshot.imageIdsWithMasks.toMutableSet()
+        val maskCommands = mutableSetOf<String>()
 
         changeSet.commands.forEachIndexed { index, command ->
             val prefix = "Команда ${index + 1}: "
@@ -163,6 +177,24 @@ object AssistantChangeSetValidator {
                     }
                     effectiveFrameCounts[command.sceneId] = maxOf(currentCount, command.frameCount)
                 }
+                is AssistantCommand.SetImageGlowMask -> {
+                    val imageSceneId = snapshot.imageSceneIds[command.imageId]
+                    if (imageSceneId == null) {
+                        errors += prefix + "изображение не принадлежит выбранному проекту"
+                    } else if (imageSceneId != command.sceneId) {
+                        errors += prefix + "изображение находится в другой сцене"
+                    }
+                    if (command.framePosition != snapshot.imageFramePositions[command.imageId]) {
+                        errors += prefix + "кадр изображения не совпадает с кадром маски"
+                    }
+                    if (!isValidGlowMask(command.maskStrokes)) {
+                        errors += prefix + "маска повреждена или содержит недопустимые координаты"
+                    }
+                    if (!maskCommands.add(command.imageId)) {
+                        errors += prefix + "для изображения уже задана маска в этом пакете"
+                    }
+                    if (command.maskStrokes.isNotBlank()) effectiveMaskedImages += command.imageId
+                }
                 is AssistantCommand.AnimateImageGlow -> {
                     val imageSceneId = snapshot.imageSceneIds[command.imageId]
                     if (imageSceneId == null) {
@@ -170,7 +202,7 @@ object AssistantChangeSetValidator {
                     } else if (imageSceneId != command.sceneId) {
                         errors += prefix + "изображение находится в другой сцене"
                     }
-                    if (command.imageId !in snapshot.imageIdsWithMasks) {
+                    if (command.imageId !in effectiveMaskedImages) {
                         errors += prefix + "для свечения изображения сначала нужна маска"
                     }
                     if (command.startFramePosition != snapshot.imageFramePositions[command.imageId]) {
@@ -222,6 +254,29 @@ object AssistantChangeSetValidator {
 
         return AssistantValidationResult(errors.distinct())
     }
+
+
+    private fun isValidGlowMask(encoded: String): Boolean {
+        if (encoded.isBlank() || encoded.length > AssistantCommandProtocol.MAX_GLOW_MASK_LENGTH) return false
+        val strokes = encoded.split('|')
+        if (strokes.isEmpty() || strokes.size > AssistantCommandProtocol.MAX_GLOW_MASK_STROKES) return false
+        return strokes.all { stroke ->
+            val parts = stroke.split('@', limit = 2)
+            if (parts.size != 2) return@all false
+            val brush = parts[0].toFloatOrNull() ?: return@all false
+            if (!brush.isFinite() || brush !in 0.01f..0.25f) return@all false
+            val points = parts[1].split(';')
+            if (points.size !in 2..AssistantCommandProtocol.MAX_GLOW_MASK_POINTS_PER_STROKE) return@all false
+            points.all { point ->
+                val xy = point.split(',')
+                if (xy.size != 2) return@all false
+                val x = xy[0].toFloatOrNull() ?: return@all false
+                val y = xy[1].toFloatOrNull() ?: return@all false
+                x.isFinite() && y.isFinite() && x in 0f..1f && y in 0f..1f
+            }
+        }
+    }
+
 }
 
 data class AssistantSceneSummary(
@@ -275,6 +330,7 @@ data class AssistantUndoToken(
     val createdSceneIds: List<String>,
     val createdFrameIds: List<String>,
     val convertedImages: List<ProjectImage>,
+    val previousImageGlowMasks: Map<String, String>,
     val previousLayerVisibility: Map<String, Boolean>,
     val changedCameraKeys: List<Pair<String, Int>>,
     val previousCameraKeyframes: List<CameraKeyframe>
