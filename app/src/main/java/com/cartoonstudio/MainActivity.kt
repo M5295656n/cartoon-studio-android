@@ -1,6 +1,7 @@
 package com.cartoonstudio
 
 import android.os.Bundle
+import android.net.Uri
 import android.widget.Toast
 import android.content.Intent
 import android.os.Build
@@ -38,6 +39,7 @@ import com.cartoonstudio.data.FrameFormat
 import com.cartoonstudio.data.ProjectMode
 import com.cartoonstudio.data.ProjectRepository
 import com.cartoonstudio.data.ProjectPackageExporter
+import com.cartoonstudio.data.ProjectPackageImporter
 import com.cartoonstudio.data.StudioCharacter
 import com.cartoonstudio.data.StudioProject
 import kotlinx.coroutines.Dispatchers
@@ -125,6 +127,10 @@ fun CartoonStudioApp() {
     var selectedTab by rememberSaveable { mutableStateOf(HomeTab.PROJECTS) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
     var exportTarget by remember { mutableStateOf<StudioProject?>(null) }
+    var pendingImportUri by remember { mutableStateOf<Uri?>(null) }
+    val importLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri -> pendingImportUri = uri }
     val exportLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.CreateDocument("application/zip")
     ) { uri ->
@@ -272,6 +278,7 @@ fun CartoonStudioApp() {
                             val safeName = project.name.replace(Regex("[\\\\/:*?\"<>|]"), "_").take(60)
                             exportLauncher.launch("${safeName.ifBlank { "project" }}.cartoonproject")
                         },
+                        onImport = { importLauncher.launch(arrayOf("application/zip", "application/octet-stream")) },
                         onDelete = { project ->
                             scope.launch {
                                 try { withContext(Dispatchers.IO) { repository.delete(project.id) }; reloadProjects() }
@@ -283,6 +290,35 @@ fun CartoonStudioApp() {
                     )
                 }
             }
+        }
+        pendingImportUri?.let { uri ->
+            androidx.compose.material3.AlertDialog(
+                onDismissRequest = { pendingImportUri = null },
+                title = { Text("Импортировать проект?") },
+                text = { Text("Будет создана отдельная копия проекта. Существующие проекты и их файлы не изменятся.") },
+                confirmButton = {
+                    androidx.compose.material3.TextButton(onClick = {
+                        pendingImportUri = null
+                        scope.launch {
+                            try {
+                                withContext(Dispatchers.IO) {
+                                    val input = context.contentResolver.openInputStream(uri)
+                                        ?: error("Не удалось открыть выбранный файл")
+                                    input.use { ProjectPackageImporter(context).import(it) }
+                                }
+                                reloadProjects()
+                                reloadCharacters()
+                                Toast.makeText(context, "Проект успешно импортирован", Toast.LENGTH_LONG).show()
+                            } catch (error: Exception) {
+                                errorMessage = error.message ?: "Не удалось импортировать проект"
+                            }
+                        }
+                    }) { Text("Импортировать") }
+                },
+                dismissButton = {
+                    androidx.compose.material3.TextButton(onClick = { pendingImportUri = null }) { Text("Отмена") }
+                }
+            )
         }
     }
 }
