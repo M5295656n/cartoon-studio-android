@@ -25,6 +25,7 @@ internal class ProjectDatabase(context: Context) :
         addGlowMaskColumns(db)
         createRigTables(db)
         createRigAttachmentTable(db)
+        createCameraKeyframesTable(db)
     }
 
     private fun createProjects(db: SQLiteDatabase) {
@@ -227,6 +228,25 @@ internal class ProjectDatabase(context: Context) :
         db.execSQL("CREATE INDEX index_character_library_updated ON character_library(updated_at DESC)")
     }
 
+    private fun createCameraKeyframesTable(db: SQLiteDatabase) {
+        db.execSQL(
+            """CREATE TABLE camera_keyframes (
+                id TEXT NOT NULL PRIMARY KEY,
+                project_id TEXT NOT NULL,
+                scene_id TEXT NOT NULL,
+                frame_position INTEGER NOT NULL,
+                center_x REAL NOT NULL,
+                center_y REAL NOT NULL,
+                zoom REAL NOT NULL DEFAULT 1,
+                rotation REAL NOT NULL DEFAULT 0,
+                UNIQUE(scene_id, frame_position),
+                FOREIGN KEY(project_id) REFERENCES projects(id) ON DELETE CASCADE,
+                FOREIGN KEY(scene_id) REFERENCES project_scenes(id) ON DELETE CASCADE
+            )""".trimIndent()
+        )
+        db.execSQL("CREATE INDEX index_camera_keyframes_scene ON camera_keyframes(project_id, scene_id, frame_position)")
+    }
+
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
         if (oldVersion < 2) {
             createEditorTables(db)
@@ -294,10 +314,11 @@ internal class ProjectDatabase(context: Context) :
         }
         if (oldVersion < 16) addGlowColumns(db)
         if (oldVersion < 17) addGlowMaskColumns(db)
+        if (oldVersion < 18) createCameraKeyframesTable(db)
     }
 
     companion object {
         private const val DATABASE_NAME = "cartoon_studio_projects.db"
-        private const val DATABASE_VERSION = 17
+        private const val DATABASE_VERSION = 18
     }
 }

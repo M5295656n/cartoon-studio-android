@@ -1284,5 +1284,61 @@ class ProjectRepository(context: Context) {
         if (lastOpenedAt == null) putNull("last_opened_at") else put("last_opened_at", lastOpenedAt)
     }
 
+
+    fun getCameraKeyframes(projectId: String, sceneId: String): List<CameraKeyframe> {
+        val result = mutableListOf<CameraKeyframe>()
+        database.readableDatabase.query(
+            "camera_keyframes", null, "project_id = ? AND scene_id = ?",
+            arrayOf(projectId, sceneId), null, null, "frame_position ASC"
+        ).use { cursor ->
+            while (cursor.moveToNext()) {
+                result += CameraKeyframe(
+                    id = cursor.getString(cursor.getColumnIndexOrThrow("id")),
+                    projectId = projectId,
+                    sceneId = sceneId,
+                    framePosition = cursor.getInt(cursor.getColumnIndexOrThrow("frame_position")),
+                    centerX = cursor.getFloat(cursor.getColumnIndexOrThrow("center_x")),
+                    centerY = cursor.getFloat(cursor.getColumnIndexOrThrow("center_y")),
+                    zoom = cursor.getFloat(cursor.getColumnIndexOrThrow("zoom")),
+                    rotation = cursor.getFloat(cursor.getColumnIndexOrThrow("rotation"))
+                )
+            }
+        }
+        return result
+    }
+
+    fun saveCameraKeyframe(keyframe: CameraKeyframe) {
+        keyframe.validate()
+        val db = database.writableDatabase
+        check(db.rawQuery(
+            "SELECT id FROM project_scenes WHERE id = ? AND project_id = ?",
+            arrayOf(keyframe.sceneId, keyframe.projectId)
+        ).use { it.moveToFirst() }) { "Сцена камеры не найдена в проекте" }
+        db.insertWithOnConflict(
+            "camera_keyframes", null,
+            ContentValues().apply {
+                put("id", keyframe.id)
+                put("project_id", keyframe.projectId)
+                put("scene_id", keyframe.sceneId)
+                put("frame_position", keyframe.framePosition)
+                put("center_x", keyframe.centerX)
+                put("center_y", keyframe.centerY)
+                put("zoom", keyframe.zoom)
+                put("rotation", keyframe.rotation)
+            },
+            android.database.sqlite.SQLiteDatabase.CONFLICT_REPLACE
+        )
+        touchProject(keyframe.projectId)
+    }
+
+    fun deleteCameraKeyframe(projectId: String, sceneId: String, framePosition: Int) {
+        database.writableDatabase.delete(
+            "camera_keyframes",
+            "project_id = ? AND scene_id = ? AND frame_position = ?",
+            arrayOf(projectId, sceneId, framePosition.toString())
+        )
+        touchProject(projectId)
+    }
+
     fun close() = database.close()
 }

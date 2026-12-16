@@ -317,6 +317,10 @@ fun ProjectEditorScreen(project: StudioProject, repository: ProjectRepository, o
     var keyframeFrameIds by remember { mutableStateOf<Set<String>>(emptySet()) }
     var objectTracks by remember { mutableStateOf<List<AnimatedObjectTrack>>(emptyList()) }
     var keyframeNotice by remember { mutableStateOf<String?>(null) }
+    var cameraKeyframes by remember { mutableStateOf<List<com.cartoonstudio.data.CameraKeyframe>>(emptyList()) }
+    var cameraCenterX by rememberSaveable { mutableFloatStateOf(0.5f) }
+    var cameraCenterY by rememberSaveable { mutableFloatStateOf(0.5f) }
+    var cameraZoom by rememberSaveable { mutableFloatStateOf(1f) }
     var decodedImages by remember { mutableStateOf<Map<String, ImageBitmap>>(emptyMap()) }
     var glowPreviews by remember { mutableStateOf<Map<String, ImageBitmap>>(emptyMap()) }
     var glowMaskMode by rememberSaveable { mutableStateOf(false) }
@@ -421,6 +425,7 @@ fun ProjectEditorScreen(project: StudioProject, repository: ProjectRepository, o
         }
         keyframeFrameIds = withContext(Dispatchers.IO) { repository.getKeyframeFrameIds(project.id) }
         objectTracks = withContext(Dispatchers.IO) { repository.getAnimatedObjectTracks(project.id, selectedSceneId) }
+        cameraKeyframes = selectedSceneId?.let { sceneId -> withContext(Dispatchers.IO) { repository.getCameraKeyframes(project.id, sceneId) } }.orEmpty()
         decodedImages = withContext(Dispatchers.IO) {
             imagePreviews.values.flatten().distinctBy { it.id }.mapNotNull { image ->
                 val bitmap = decodeProjectImage(image.filePath)
@@ -439,6 +444,14 @@ fun ProjectEditorScreen(project: StudioProject, repository: ProjectRepository, o
             isPlaying = false
             frameIndex = 0
             try { reload() } catch (e: Exception) { error = e.message ?: "Не удалось переключить сцену" }
+        }
+    }
+    LaunchedEffect(currentFrame?.id, selectedSceneId) {
+        if (!isPlaying && currentFrame != null) {
+            val pose = com.cartoonstudio.data.CameraAnimation.evaluate(cameraKeyframes, currentFrame.position.toFloat())
+            cameraCenterX = pose.centerX
+            cameraCenterY = pose.centerY
+            cameraZoom = pose.zoom
         }
     }
     LaunchedEffect(showRigging) {
@@ -604,6 +617,9 @@ fun ProjectEditorScreen(project: StudioProject, repository: ProjectRepository, o
     // Playback renders from the in-memory cache; manual frame selection uses
     // the freshly loaded current-frame list.
     val visibleFrameStrokes = if (isPlaying) currentFrame?.let { framePreviews[it.id] }.orEmpty() else strokes
+    val cameraFramePosition = if (isPlaying) playbackPosition else currentFrame?.position?.toFloat() ?: 0f
+    val cameraTransform = if (isPlaying) com.cartoonstudio.data.CameraAnimation.evaluate(cameraKeyframes, cameraFramePosition)
+        else com.cartoonstudio.data.CameraTransform(cameraCenterX, cameraCenterY, cameraZoom)
     val imageFrameIndex = if (isPlaying) playbackPosition.toInt().coerceIn(0, frames.lastIndex.coerceAtLeast(0)) else frameIndex
     val imageProgress = if (isPlaying) (playbackPosition - imageFrameIndex).coerceIn(0f, 1f) else 0f
     val imageFrame = frames.getOrNull(imageFrameIndex)
@@ -724,11 +740,12 @@ fun ProjectEditorScreen(project: StudioProject, repository: ProjectRepository, o
                         .border(1.dp, Color(0xFF596174), RoundedCornerShape(3.dp))
                         .onSizeChanged { canvasSize = it }
                         .graphicsLayer {
-                            val zoom = if (glowMaskMode) glowMaskZoom else 1f
+                            val zoom = if (glowMaskMode) glowMaskZoom else cameraTransform.zoom
                             scaleX = zoom
                             scaleY = zoom
-                            translationX = if (glowMaskMode) glowMaskPanX else 0f
-                            translationY = if (glowMaskMode) glowMaskPanY else 0f
+                            translationX = if (glowMaskMode) glowMaskPanX else (0.5f - cameraTransform.centerX) * canvasSize.width * zoom
+                            translationY = if (glowMaskMode) glowMaskPanY else (0.5f - cameraTransform.centerY) * canvasSize.height * zoom
+                            rotationZ = if (glowMaskMode) 0f else cameraTransform.rotation
                             transformOrigin = androidx.compose.ui.graphics.TransformOrigin.Center
                         }
                         .pointerInput(glowMaskMode) {
@@ -998,6 +1015,53 @@ fun ProjectEditorScreen(project: StudioProject, repository: ProjectRepository, o
                         }
                         drawPath(path, brushColor, style = androidx.compose.ui.graphics.drawscope.Stroke(width = 4.dp.toPx(), cap = StrokeCap.Round))
                     }
+                }
+            }
+            if (!showRigging) {
+                Column(
+                    Modifier.fillMaxWidth().background(EditorPanel, RoundedCornerShape(10.dp)).padding(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(3.dp)
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("КАМЕРА", color = Color(0xFFB7AFFF), fontSize = 11.sp)
+                        Spacer(Modifier.weight(1f))
+                        Text("Ключи: ${cameraKeyframes.size}", color = Color.LightGray, fontSize = 10.sp)
+                        TextButton(
+                            onClick = {
+                                val sceneId = selectedSceneId
+                                val frame = currentFrame
+                                if (sceneId == null || frame == null) return@TextButton
+                                val key = com.cartoonstudio.data.CameraKeyframe(
+                                    id = UUID.randomUUID().toString(), projectId = project.id, sceneId = sceneId,
+                                    framePosition = frame.position, centerX = cameraCenterX, centerY = cameraCenterY,
+                                    zoom = cameraZoom, rotation = 0f
+                                )
+                                scope.launch {
+                                    try {
+                                        withContext(Dispatchers.IO) { repository.saveCameraKeyframe(key) }
+                                        cameraKeyframes = withContext(Dispatchers.IO) { repository.getCameraKeyframes(project.id, sceneId) }
+                                        keyframeNotice = "Положение камеры сохранено"
+                                    } catch (e: Exception) { error = e.message ?: "Не удалось сохранить камеру" }
+                                }
+                            },
+                            enabled = currentFrame != null && !isPlaying
+                        ) { Text("＋ Ключ камеры") }
+                    }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("Влево / вправо", color = Color.LightGray, fontSize = 10.sp, modifier = Modifier.width(105.dp))
+                        Slider(cameraCenterX, { cameraCenterX = it }, valueRange = 0f..1f, enabled = !isPlaying, modifier = Modifier.weight(1f))
+                    }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("Вверх / вниз", color = Color.LightGray, fontSize = 10.sp, modifier = Modifier.width(105.dp))
+                        Slider(cameraCenterY, { cameraCenterY = it }, valueRange = 0f..1f, enabled = !isPlaying, modifier = Modifier.weight(1f))
+                    }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("Крупность", color = Color.LightGray, fontSize = 10.sp, modifier = Modifier.width(105.dp))
+                        Slider(cameraZoom, { cameraZoom = it }, valueRange = 1f..4f, enabled = !isPlaying, modifier = Modifier.weight(1f))
+                        Text(String.format(java.util.Locale.US, "%.1f×", cameraZoom), color = Color.White, fontSize = 10.sp)
+                    }
+                    Text("Поставь камеру в нужное положение на кадре и сохрани ключ. Между ключами движение плавное.",
+                        color = Color(0xFF9CA5B8), fontSize = 10.sp)
                 }
             }
             if (objectMode && selectedImage != null) {
