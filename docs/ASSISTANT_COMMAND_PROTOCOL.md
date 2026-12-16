@@ -16,6 +16,7 @@ The first Cartoon Studio assistant workflow uses a manual, offline JSON handoff 
 
 - **create_scene**: creates a scene and its initial frame at a requested position.
 - **set_layer_visibility**: changes visibility of a layer belonging to the selected project.
+- **ensure_scene_frame_count**: extends a scene with blank frames up to the requested length; it never shortens an existing scene.
 - **set_camera_keyframe**: creates or replaces a camera keyframe for a scene in the selected project.
 
 ## Safety guarantees
