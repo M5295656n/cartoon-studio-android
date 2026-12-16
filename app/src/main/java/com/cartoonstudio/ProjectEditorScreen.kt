@@ -45,6 +45,7 @@ import com.cartoonstudio.data.ProjectImage
 import com.cartoonstudio.data.ProjectImageTransform
 import com.cartoonstudio.data.ProjectLayer
 import com.cartoonstudio.data.ProjectRepository
+import com.cartoonstudio.data.ProjectScene
 import com.cartoonstudio.data.RigJoint
 import com.cartoonstudio.data.RigAttachmentTransform
 import com.cartoonstudio.data.StudioProject
@@ -109,6 +110,14 @@ fun ProjectEditorScreen(project: StudioProject, repository: ProjectRepository, o
     var layers by remember { mutableStateOf<List<ProjectLayer>>(emptyList()) }
     var libraryCharacters by remember { mutableStateOf<List<StudioCharacter>>(emptyList()) }
     var showCharacterPicker by remember { mutableStateOf(false) }
+    var scenes by remember { mutableStateOf<List<ProjectScene>>(emptyList()) }
+    var selectedSceneId by remember { mutableStateOf<String?>(null) }
+    var showSceneMenu by remember { mutableStateOf(false) }
+    var showCreateSceneDialog by remember { mutableStateOf(false) }
+    var newSceneName by remember { mutableStateOf("") }
+    var renameSceneTarget by remember { mutableStateOf<ProjectScene?>(null) }
+    var renameSceneValue by remember { mutableStateOf("") }
+    var deleteSceneTarget by remember { mutableStateOf<ProjectScene?>(null) }
     var frames by remember { mutableStateOf<List<AnimationFrame>>(emptyList()) }
     var framePreviews by remember { mutableStateOf<Map<String, List<CanvasStroke>>>(emptyMap()) }
     var imagePreviews by remember { mutableStateOf<Map<String, List<ProjectImage>>>(emptyMap()) }
@@ -199,7 +208,9 @@ fun ProjectEditorScreen(project: StudioProject, repository: ProjectRepository, o
         layers = withContext(Dispatchers.IO) { repository.getLayers(project.id) }
         libraryCharacters = withContext(Dispatchers.IO) { repository.getCharacters() }
         rigJoints = withContext(Dispatchers.IO) { repository.getRigJoints(project.id) }
-        frames = withContext(Dispatchers.IO) { repository.getFrames(project.id) }
+        scenes = withContext(Dispatchers.IO) { repository.getScenes(project.id) }
+        if (selectedSceneId !in scenes.map { it.id }) selectedSceneId = scenes.firstOrNull()?.id
+        frames = withContext(Dispatchers.IO) { repository.getFrames(project.id, selectedSceneId) }
         framePreviews = withContext(Dispatchers.IO) {
             frames.associate { frame -> frame.id to repository.getStrokes(project.id, frame.id) }
         }
@@ -220,6 +231,13 @@ fun ProjectEditorScreen(project: StudioProject, repository: ProjectRepository, o
 
     LaunchedEffect(project.id) {
         try { reload() } catch (e: Exception) { error = e.message ?: "Не удалось загрузить холст" }
+    }
+    LaunchedEffect(selectedSceneId) {
+        if (selectedSceneId != null) {
+            isPlaying = false
+            frameIndex = 0
+            try { reload() } catch (e: Exception) { error = e.message ?: "Не удалось переключить сцену" }
+        }
     }
     LaunchedEffect(showRigging) {
         if (!showRigging) {
@@ -360,6 +378,36 @@ fun ProjectEditorScreen(project: StudioProject, repository: ProjectRepository, o
             }
         } else {
         Column(Modifier.fillMaxSize().padding(padding).verticalScroll(rememberScrollState()).padding(horizontal = 12.dp)) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Text("СЦЕНА", color = Color.LightGray, fontSize = 11.sp)
+                Box {
+                    TextButton(onClick = { showSceneMenu = true }, enabled = !isPlaying) {
+                        Text(scenes.firstOrNull { it.id == selectedSceneId }?.name ?: "Сцена")
+                        Icon(Icons.Default.ArrowDropDown, null)
+                    }
+                    DropdownMenu(expanded = showSceneMenu, onDismissRequest = { showSceneMenu = false }) {
+                        scenes.forEach { scene ->
+                            DropdownMenuItem(text = { Text(scene.name) }, onClick = {
+                                showSceneMenu = false
+                                if (selectedSceneId != scene.id) selectedSceneId = scene.id
+                            })
+                        }
+                        HorizontalDivider()
+                        DropdownMenuItem(text = { Text("Переименовать сцену") }, enabled = scenes.isNotEmpty(), onClick = {
+                            showSceneMenu = false
+                            scenes.firstOrNull { it.id == selectedSceneId }?.let { renameSceneTarget = it; renameSceneValue = it.name }
+                        })
+                        DropdownMenuItem(text = { Text("Удалить сцену") }, enabled = scenes.size > 1, onClick = {
+                            showSceneMenu = false
+                            deleteSceneTarget = scenes.firstOrNull { it.id == selectedSceneId }
+                        })
+                    }
+                }
+                Spacer(Modifier.weight(1f))
+                TextButton(onClick = { newSceneName = "Сцена ${scenes.size + 1}"; showCreateSceneDialog = true }, enabled = !isPlaying) {
+                    Icon(Icons.Default.Add, null); Text("Новая")
+                }
+            }
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Text("ХОЛСТ", color = Color.LightGray, fontSize = 11.sp)
                 Spacer(Modifier.width(6.dp))
@@ -777,7 +825,7 @@ fun ProjectEditorScreen(project: StudioProject, repository: ProjectRepository, o
                     val frame = currentFrame ?: return@IconButton
                     scope.launch {
                         try {
-                            val added = withContext(Dispatchers.IO) { repository.addFrame(project.id, frame.id) }
+                            val added = withContext(Dispatchers.IO) { repository.addFrame(project.id, frame.id, selectedSceneId) }
                             reload()
                             frameIndex = frames.indexOfFirst { it.id == added.id }.coerceAtLeast(0)
                         } catch (e: Exception) { error = e.message ?: "Не удалось дублировать кадр" }
@@ -799,7 +847,7 @@ fun ProjectEditorScreen(project: StudioProject, repository: ProjectRepository, o
                 TextButton(onClick = {
                     scope.launch {
                         try {
-                            val added = withContext(Dispatchers.IO) { repository.addFrame(project.id) }
+                            val added = withContext(Dispatchers.IO) { repository.addFrame(project.id, sceneId = selectedSceneId) }
                             reload()
                             frameIndex = frames.indexOfFirst { it.id == added.id }.coerceAtLeast(0)
                         } catch (e: Exception) { error = e.message ?: "Не удалось добавить кадр" }
@@ -1227,6 +1275,50 @@ fun ProjectEditorScreen(project: StudioProject, repository: ProjectRepository, o
                 }
             },
             confirmButton = { TextButton(onClick = { showCharacterPicker = false }) { Text("Закрыть") } }
+        )
+    }
+
+    if (showCreateSceneDialog) {
+        AlertDialog(onDismissRequest = { showCreateSceneDialog = false }, title = { Text("Новая сцена") },
+            text = { OutlinedTextField(value = newSceneName, onValueChange = { newSceneName = it }, singleLine = true, label = { Text("Название сцены") }) },
+            confirmButton = { TextButton(enabled = newSceneName.isNotBlank(), onClick = {
+                val name = newSceneName; showCreateSceneDialog = false
+                scope.launch { try {
+                    val created = withContext(Dispatchers.IO) { repository.createScene(project.id, name) }
+                    scenes = withContext(Dispatchers.IO) { repository.getScenes(project.id) }
+                    selectedSceneId = created.id
+                    reload()
+                } catch (e: Exception) { error = e.message ?: "Не удалось создать сцену" } }
+            }) { Text("Создать") } },
+            dismissButton = { TextButton(onClick = { showCreateSceneDialog = false }) { Text("Отмена") } }
+        )
+    }
+    renameSceneTarget?.let { scene ->
+        AlertDialog(onDismissRequest = { renameSceneTarget = null }, title = { Text("Переименовать сцену") },
+            text = { OutlinedTextField(value = renameSceneValue, onValueChange = { renameSceneValue = it }, singleLine = true) },
+            confirmButton = { TextButton(enabled = renameSceneValue.isNotBlank(), onClick = {
+                val name = renameSceneValue; renameSceneTarget = null
+                scope.launch { try {
+                    withContext(Dispatchers.IO) { repository.renameScene(project.id, scene.id, name) }
+                    scenes = withContext(Dispatchers.IO) { repository.getScenes(project.id) }
+                } catch (e: Exception) { error = e.message ?: "Не удалось переименовать сцену" } }
+            }) { Text("Сохранить") } },
+            dismissButton = { TextButton(onClick = { renameSceneTarget = null }) { Text("Отмена") } }
+        )
+    }
+    deleteSceneTarget?.let { scene ->
+        AlertDialog(onDismissRequest = { deleteSceneTarget = null }, title = { Text("Удалить сцену?") },
+            text = { Text("Сцена «${scene.name}» и её кадры будут удалены. Это действие нельзя отменить.") },
+            confirmButton = { TextButton(onClick = {
+                deleteSceneTarget = null
+                scope.launch { try {
+                    withContext(Dispatchers.IO) { repository.deleteScene(project.id, scene.id) }
+                    scenes = withContext(Dispatchers.IO) { repository.getScenes(project.id) }
+                    selectedSceneId = scenes.firstOrNull()?.id
+                    reload()
+                } catch (e: Exception) { error = e.message ?: "Не удалось удалить сцену" } }
+            }) { Text("Удалить", color = Color(0xFFFF8A80)) } },
+            dismissButton = { TextButton(onClick = { deleteSceneTarget = null }) { Text("Отмена") } }
         )
     }
 

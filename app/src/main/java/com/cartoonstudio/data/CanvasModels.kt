@@ -21,11 +21,14 @@ data class CanvasStroke(
 )
 
 
+data class ProjectScene(val id: String, val projectId: String, val name: String, val position: Int, val createdAt: Long, val updatedAt: Long)
+
 data class AnimationFrame(
     val id: String,
     val projectId: String,
     val name: String,
-    val position: Int
+    val position: Int,
+    val sceneId: String? = null
 )
 
 

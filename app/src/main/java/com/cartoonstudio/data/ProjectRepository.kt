@@ -38,7 +38,9 @@ class ProjectRepository(context: Context) {
             db.insertOrThrow("projects", null, projectValues)
             val layer = ProjectLayer(UUID.randomUUID().toString(), project.id, "Слой 1", 0, true)
             db.insertOrThrow("project_layers", null, layer.toValues())
-            val frame = AnimationFrame(UUID.randomUUID().toString(), project.id, "Кадр 1", 0)
+            val scene = ProjectScene(UUID.randomUUID().toString(), project.id, "Сцена 1", 0, now, now)
+            db.insertOrThrow("project_scenes", null, scene.toValues())
+            val frame = AnimationFrame(UUID.randomUUID().toString(), project.id, "Кадр 1", 0, scene.id)
             db.insertOrThrow("animation_frames", null, frame.toValues())
             db.insertOrThrow("character_library", null, ContentValues().apply {
                 put("id", character.id); put("name", character.name); put("project_id", character.projectId)
@@ -247,7 +249,10 @@ class ProjectRepository(context: Context) {
                 db.insertOrThrow("projects", null, project.toValues())
                 val layer = ProjectLayer(UUID.randomUUID().toString(), project.id, "Слой 1", 0, true)
                 db.insertOrThrow("project_layers", null, layer.toValues())
-                val frame = AnimationFrame(UUID.randomUUID().toString(), project.id, "Кадр 1", 0)
+                val now = System.currentTimeMillis()
+                val scene = ProjectScene(UUID.randomUUID().toString(), project.id, "Сцена 1", 0, now, now)
+                db.insertOrThrow("project_scenes", null, scene.toValues())
+                val frame = AnimationFrame(UUID.randomUUID().toString(), project.id, "Кадр 1", 0, scene.id)
                 db.insertOrThrow("animation_frames", null, frame.toValues())
                 db.setTransactionSuccessful()
             } finally { db.endTransaction() }
@@ -436,25 +441,73 @@ class ProjectRepository(context: Context) {
         touchProject(projectId)
     }
 
-    fun getFrames(projectId: String): List<AnimationFrame> {
-        val result = mutableListOf<AnimationFrame>()
-        val cursor = database.readableDatabase.query(
-            "animation_frames", null, "project_id = ?", arrayOf(projectId), null, null, "position ASC"
-        )
-        cursor.use { c ->
-            while (c.moveToNext()) result += AnimationFrame(
-                c.getString(c.getColumnIndexOrThrow("id")), projectId,
-                c.getString(c.getColumnIndexOrThrow("name")),
-                c.getInt(c.getColumnIndexOrThrow("position"))
-            )
+    fun getScenes(projectId: String): List<ProjectScene> {
+        val result = mutableListOf<ProjectScene>()
+        database.readableDatabase.query("project_scenes", null, "project_id = ?", arrayOf(projectId), null, null, "position ASC").use { c ->
+            while (c.moveToNext()) result += ProjectScene(c.getString(c.getColumnIndexOrThrow("id")), projectId,
+                c.getString(c.getColumnIndexOrThrow("name")), c.getInt(c.getColumnIndexOrThrow("position")),
+                c.getLong(c.getColumnIndexOrThrow("created_at")), c.getLong(c.getColumnIndexOrThrow("updated_at")))
         }
         return result
     }
 
-    fun addFrame(projectId: String, copyFromFrameId: String? = null): AnimationFrame {
+    fun createScene(projectId: String, name: String): ProjectScene {
+        val clean = name.trim()
+        require(clean.isNotEmpty()) { "Название сцены не может быть пустым" }
+        require(clean.length <= 80) { "Название сцены не должно быть длиннее 80 символов" }
+        val now = System.currentTimeMillis()
+        val scene = ProjectScene(UUID.randomUUID().toString(), projectId, clean, getScenes(projectId).size, now, now)
         val db = database.writableDatabase
-        val frames = getFrames(projectId)
-        val frame = AnimationFrame(UUID.randomUUID().toString(), projectId, "Кадр ${frames.size + 1}", frames.size)
+        db.beginTransaction()
+        try {
+            db.insertOrThrow("project_scenes", null, scene.toValues())
+            db.insertOrThrow("animation_frames", null, AnimationFrame(UUID.randomUUID().toString(), projectId, "Кадр 1", 0, scene.id).toValues())
+            db.setTransactionSuccessful()
+        } finally { db.endTransaction() }
+        touchProject(projectId)
+        return scene
+    }
+
+    fun renameScene(projectId: String, sceneId: String, name: String) {
+        val clean = name.trim()
+        require(clean.isNotEmpty()) { "Название сцены не может быть пустым" }
+        require(clean.length <= 80) { "Название сцены не должно быть длиннее 80 символов" }
+        check(database.writableDatabase.update("project_scenes", ContentValues().apply {
+            put("name", clean); put("updated_at", System.currentTimeMillis())
+        }, "id = ? AND project_id = ?", arrayOf(sceneId, projectId)) == 1) { "Сцена не найдена" }
+        touchProject(projectId)
+    }
+
+    fun deleteScene(projectId: String, sceneId: String) {
+        require(getScenes(projectId).size > 1) { "В проекте должна остаться хотя бы одна сцена" }
+        val db = database.writableDatabase
+        db.beginTransaction()
+        try {
+            check(db.delete("project_scenes", "id = ? AND project_id = ?", arrayOf(sceneId, projectId)) == 1) { "Сцена не найдена" }
+            db.execSQL("DELETE FROM animated_objects WHERE project_id = ? AND id NOT IN (SELECT DISTINCT animated_object_id FROM image_keyframes)", arrayOf(projectId))
+            getScenes(projectId).forEachIndexed { index, scene -> db.update("project_scenes", ContentValues().apply { put("position", index) }, "id = ?", arrayOf(scene.id)) }
+            db.setTransactionSuccessful()
+        } finally { db.endTransaction() }
+        touchProject(projectId)
+    }
+
+    fun getFrames(projectId: String, sceneId: String? = null): List<AnimationFrame> {
+        val selection = if (sceneId == null) "project_id = ?" else "project_id = ? AND scene_id = ?"
+        val args = if (sceneId == null) arrayOf(projectId) else arrayOf(projectId, sceneId)
+        val result = mutableListOf<AnimationFrame>()
+        database.readableDatabase.query("animation_frames", null, selection, args, null, null, "position ASC").use { c ->
+            while (c.moveToNext()) result += AnimationFrame(c.getString(c.getColumnIndexOrThrow("id")), projectId,
+                c.getString(c.getColumnIndexOrThrow("name")), c.getInt(c.getColumnIndexOrThrow("position")),
+                c.getColumnIndexOrThrow("scene_id").let { if (c.isNull(it)) null else c.getString(it) })
+        }
+        return result
+    }
+
+    fun addFrame(projectId: String, copyFromFrameId: String? = null, sceneId: String? = null): AnimationFrame {
+        val db = database.writableDatabase
+        val targetSceneId = sceneId ?: copyFromFrameId?.let { id -> getFrames(projectId).firstOrNull { it.id == id }?.sceneId } ?: getScenes(projectId).firstOrNull()?.id ?: error("В проекте нет сцены")
+        val frames = getFrames(projectId, targetSceneId)
+        val frame = AnimationFrame(UUID.randomUUID().toString(), projectId, "Кадр ${frames.size + 1}", frames.size, targetSceneId)
         db.beginTransaction()
         try {
             db.insertOrThrow("animation_frames", null, frame.toValues())
@@ -485,7 +538,8 @@ class ProjectRepository(context: Context) {
     fun addFramesAfter(projectId: String, frameId: String, count: Int): AnimationFrame {
         require(count in 1..120) { "Можно добавить от 1 до 120 кадров за раз" }
         val db = database.writableDatabase
-        val frames = getFrames(projectId).toMutableList()
+        val sceneId = getFrames(projectId).firstOrNull { it.id == frameId }?.sceneId ?: error("Кадр не найден")
+        val frames = getFrames(projectId, sceneId).toMutableList()
         val insertAt = frames.indexOfFirst { it.id == frameId }
         require(insertAt >= 0) { "Кадр не найден" }
         val inserted = (1..count).map { offset ->
@@ -499,7 +553,7 @@ class ProjectRepository(context: Context) {
         val ordered = frames.toMutableList().apply { addAll(insertAt + 1, inserted) }
         db.beginTransaction()
         try {
-            db.execSQL("UPDATE animation_frames SET position = -position - 1 WHERE project_id = ?", arrayOf(projectId))
+            db.execSQL("UPDATE animation_frames SET position = -position - 1 WHERE project_id = ? AND scene_id = ?", arrayOf(projectId, sceneId))
             ordered.forEachIndexed { index, frame ->
                 if (frame.id in inserted.map { it.id }) {
                     db.insertOrThrow("animation_frames", null, frame.copy(position = index).toValues())
@@ -569,15 +623,16 @@ class ProjectRepository(context: Context) {
     }
 
     fun deleteFrame(projectId: String, frameId: String) {
-        val frames = getFrames(projectId)
-        require(frames.size > 1) { "В мультфильме должен остаться хотя бы один кадр" }
+        val sceneId = getFrames(projectId).firstOrNull { it.id == frameId }?.sceneId ?: error("Кадр не найден")
+        val frames = getFrames(projectId, sceneId)
+        require(frames.size > 1) { "В сцене должен остаться хотя бы один кадр" }
         check(database.writableDatabase.delete("animation_frames", "id = ? AND project_id = ?", arrayOf(frameId, projectId)) == 1) {
             "Кадр не найден"
         }
         database.writableDatabase.execSQL(
             "DELETE FROM animated_objects WHERE id NOT IN (SELECT DISTINCT animated_object_id FROM image_keyframes)"
         )
-        getFrames(projectId).forEachIndexed { index, frame ->
+        getFrames(projectId, sceneId).forEachIndexed { index, frame ->
             database.writableDatabase.update(
                 "animation_frames", ContentValues().apply { put("position", index) },
                 "id = ?", arrayOf(frame.id)
@@ -599,7 +654,8 @@ class ProjectRepository(context: Context) {
 
     fun moveFrame(projectId: String, frameId: String, direction: Int) {
         require(direction == -1 || direction == 1)
-        val frames = getFrames(projectId).toMutableList()
+        val sceneId = getFrames(projectId).firstOrNull { it.id == frameId }?.sceneId ?: error("Кадр не найден")
+        val frames = getFrames(projectId, sceneId).toMutableList()
         val from = frames.indexOfFirst { it.id == frameId }
         if (from < 0) error("Кадр не найден")
         val to = from + direction
@@ -1145,7 +1201,12 @@ class ProjectRepository(context: Context) {
 
     private fun AnimationFrame.toValues() = ContentValues().apply {
         put("id", id); put("project_id", projectId); put("name", name)
-        put("position", position); put("created_at", System.currentTimeMillis())
+        put("position", position); put("scene_id", sceneId); put("created_at", System.currentTimeMillis())
+    }
+
+    private fun ProjectScene.toValues() = ContentValues().apply {
+        put("id", id); put("project_id", projectId); put("name", name); put("position", position)
+        put("created_at", createdAt); put("updated_at", updatedAt)
     }
 
     private fun ProjectLayer.toValues() = ContentValues().apply {
