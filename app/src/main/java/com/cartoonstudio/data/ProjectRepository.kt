@@ -234,6 +234,44 @@ class ProjectRepository(context: Context) {
     }
 
     /**
+     * Exports only editable project metadata needed for assistant planning.
+     * No artwork, filesystem paths, strokes, or private asset contents are included.
+     */
+    fun getAssistantProjectContext(projectId: String): AssistantProjectContext {
+        val project = getById(projectId) ?: error("Проект не найден")
+        val snapshot = getAssistantSnapshot(projectId)
+        val scenes = getScenes(projectId).map { scene ->
+            AssistantSceneSummary(
+                id = scene.id,
+                name = scene.name,
+                position = scene.position,
+                frameCount = getFrames(projectId, scene.id).size
+            )
+        }
+        val layers = getLayers(projectId).map { layer ->
+            AssistantLayerSummary(
+                id = layer.id,
+                name = layer.name,
+                position = layer.position,
+                visible = layer.visible
+            )
+        }
+        return AssistantProjectContext(
+            projectId = project.id,
+            revision = snapshot.revision,
+            projectName = project.name,
+            mode = project.mode.name,
+            frameFormat = project.format.name,
+            frameWidth = project.format.width,
+            frameHeight = project.format.height,
+            frameRate = project.frameRate,
+            maxFramePosition = snapshot.maxFramePosition,
+            scenes = scenes,
+            layers = layers
+        )
+    }
+
+    /**
      * Builds a read-only, minimal project snapshot for assistant command validation.
      * The project updated_at value is used as the revision token; all repository
      * mutations update this value through touchProject().
