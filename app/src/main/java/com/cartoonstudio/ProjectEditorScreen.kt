@@ -815,6 +815,7 @@ fun ProjectEditorScreen(project: StudioProject, repository: ProjectRepository, o
                             Slider(
                                 modifier = Modifier.weight(1f).padding(horizontal = 8.dp),
                                 value = selectedImage.glowRadius.coerceIn(0.02f, 0.18f),
+                                valueRange = 0.02f..0.18f,
                                 onValueChange = { radius -> changeSelectedGlow({ it.copy(glowRadius = radius) }) },
                                 onValueChangeFinished = {
                                     imagePreviews.values.flatten().firstOrNull { it.id == selectedImage.id }?.let(::persistGlow)
