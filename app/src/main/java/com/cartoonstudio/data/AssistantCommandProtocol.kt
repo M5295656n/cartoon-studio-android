@@ -174,3 +174,13 @@ data class AssistantProjectContext(
     val scenes: List<AssistantSceneSummary>,
     val layers: List<AssistantLayerSummary>
 )
+
+
+/** In-memory, single-use undo receipt returned after an approved command batch. */
+data class AssistantUndoToken(
+    val projectId: String,
+    val appliedRevision: Long,
+    val createdSceneIds: List<String>,
+    val previousLayerVisibility: Map<String, Boolean>,
+    val previousCameraKeyframes: List<CameraKeyframe>
+)
