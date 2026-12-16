@@ -48,6 +48,7 @@ import com.cartoonstudio.data.ProjectRepository
 import com.cartoonstudio.data.RigJoint
 import com.cartoonstudio.data.RigAttachmentTransform
 import com.cartoonstudio.data.StudioProject
+import com.cartoonstudio.data.StudioCharacter
 import kotlinx.coroutines.Dispatchers
 import androidx.compose.runtime.withFrameNanos
 import kotlinx.coroutines.launch
@@ -106,6 +107,8 @@ fun ProjectEditorScreen(project: StudioProject, repository: ProjectRepository, o
     var rigBindingJointId by remember { mutableStateOf("left_shoulder") }
     var rigPivotPreset by remember { mutableStateOf("top") }
     var layers by remember { mutableStateOf<List<ProjectLayer>>(emptyList()) }
+    var libraryCharacters by remember { mutableStateOf<List<StudioCharacter>>(emptyList()) }
+    var showCharacterPicker by remember { mutableStateOf(false) }
     var frames by remember { mutableStateOf<List<AnimationFrame>>(emptyList()) }
     var framePreviews by remember { mutableStateOf<Map<String, List<CanvasStroke>>>(emptyMap()) }
     var imagePreviews by remember { mutableStateOf<Map<String, List<ProjectImage>>>(emptyMap()) }
@@ -194,6 +197,7 @@ fun ProjectEditorScreen(project: StudioProject, repository: ProjectRepository, o
 
     suspend fun reload() {
         layers = withContext(Dispatchers.IO) { repository.getLayers(project.id) }
+        libraryCharacters = withContext(Dispatchers.IO) { repository.getCharacters() }
         rigJoints = withContext(Dispatchers.IO) { repository.getRigJoints(project.id) }
         frames = withContext(Dispatchers.IO) { repository.getFrames(project.id) }
         framePreviews = withContext(Dispatchers.IO) {
@@ -365,6 +369,13 @@ fun ProjectEditorScreen(project: StudioProject, repository: ProjectRepository, o
                 ) {
                     Icon(Icons.Default.AddPhotoAlternate, contentDescription = null)
                     Text("Импорт")
+                }
+                TextButton(
+                    onClick = { showCharacterPicker = true },
+                    enabled = !isPlaying && currentFrame != null && libraryCharacters.isNotEmpty()
+                ) {
+                    Icon(Icons.Default.PersonAdd, contentDescription = null)
+                    Text("Персонаж")
                 }
                 TextButton(
                     onClick = { objectMode = !objectMode; drawingPoints = emptyList(); selectedImageId = null },
@@ -1168,6 +1179,54 @@ fun ProjectEditorScreen(project: StudioProject, repository: ProjectRepository, o
                 }, enabled = renameValue.isNotBlank()) { Text("Сохранить") }
             },
             dismissButton = { TextButton(onClick = { renameLayer = null }) { Text("Отмена") } }
+        )
+    }
+
+    if (showCharacterPicker) {
+        AlertDialog(
+            onDismissRequest = { showCharacterPicker = false },
+            title = { Text("Добавить персонажа в сцену") },
+            text = {
+                Column(
+                    Modifier.heightIn(max = 320.dp).verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    if (libraryCharacters.isEmpty()) {
+                        Text("Сначала создай персонажа во вкладке «Персонажи».")
+                    } else {
+                        Text("Будут добавлены подготовленные части тела и привязки к скелету.")
+                        libraryCharacters.forEach { character ->
+                            TextButton(
+                                onClick = {
+                                    val frameId = currentFrame?.id
+                                    showCharacterPicker = false
+                                    if (frameId != null) scope.launch {
+                                        try {
+                                            val count = withContext(Dispatchers.IO) {
+                                                repository.importCharacterIntoProject(character.id, project.id, frameId)
+                                            }
+                                            reload()
+                                            objectMode = true
+                                            selectedImageId = imagePreviews[frameId].orEmpty().lastOrNull()?.id
+                                            keyframeNotice = "Персонаж «${character.name}» добавлен. Частей: $count"
+                                        } catch (e: Exception) {
+                                            error = e.message ?: "Не удалось добавить персонажа"
+                                        }
+                                    }
+                                },
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                                    Icon(Icons.Default.Face, contentDescription = null)
+                                    Spacer(Modifier.width(10.dp))
+                                    Text(character.name)
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = { TextButton(onClick = { showCharacterPicker = false }) { Text("Закрыть") } }
         )
     }
 
