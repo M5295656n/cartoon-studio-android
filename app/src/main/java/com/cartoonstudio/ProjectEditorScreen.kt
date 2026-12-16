@@ -99,7 +99,7 @@ private fun createGlowPreview(path: String, color: Long, radiusFraction: Float):
 }
 
 private fun glowCacheKey(image: ProjectImage): String =
-    "undefined|undefined|undefined|undefined"
+    image.id + "|" + image.filePath + "|" + image.glowColor + "|" + image.glowRadius
 
 private val EditorBackground = Color(0xFF10131B)
 private val EditorPanel = Color(0xFF1B2130)
