@@ -214,6 +214,7 @@ data class AssistantUndoToken(
     val projectId: String,
     val appliedRevision: Long,
     val createdSceneIds: List<String>,
+    val createdFrameIds: List<String>,
     val previousLayerVisibility: Map<String, Boolean>,
     val changedCameraKeys: List<Pair<String, Int>>,
     val previousCameraKeyframes: List<CameraKeyframe>
