@@ -56,6 +56,21 @@ fun CharacterBuilderScreen(
     repository: ProjectRepository,
     onBack: () -> Unit
 ) {
+    var showRigging by remember { mutableStateOf(false) }
+    if (showRigging) {
+        RiggingScreen(project, repository) { showRigging = false }
+    } else {
+        CharacterBuilderContent(project, repository, onBack) { showRigging = true }
+    }
+}
+
+@Composable
+private fun CharacterBuilderContent(
+    project: StudioProject,
+    repository: ProjectRepository,
+    onBack: () -> Unit,
+    onOpenRigging: () -> Unit
+) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var layers by remember { mutableStateOf<List<ProjectLayer>>(emptyList()) }
@@ -153,8 +168,8 @@ fun CharacterBuilderScreen(
                     try {
                         val result = withContext(Dispatchers.IO) {
                             val mime = context.contentResolver.getType(uri).orEmpty()
-                            require(mime.startsWith("image/")) { "Выбери PNG-изображение" }
-                            val ext = if (mime.equals("image/png", true)) "png" else "img"
+                            require(mime in setOf("image/png", "image/jpeg", "image/webp")) { "Поддерживаются изображения PNG, JPG и WebP" }
+                            val ext = when (mime) { "image/png" -> "png"; "image/jpeg" -> "jpg"; else -> "webp" }
                             val dir = File(context.filesDir, "project-assets/${project.id}")
                             check(dir.exists() || dir.mkdirs()) { "Не удалось создать папку изображений" }
                             val file = File(dir, "${UUID.randomUUID()}.$ext")
@@ -202,23 +217,24 @@ fun CharacterBuilderScreen(
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
-                Text("СБОРКА ПЕРСОНАЖА", color = Color.White, fontSize = 17.sp)
-                Text("Добавляй PNG прямо на видимый скелет", color = Color.LightGray, fontSize = 11.sp)
+                Text("МАСТЕРСКАЯ ПЕРСОНАЖА", color = Color.White, fontSize = 17.sp)
+                Text("Собери части тела и подготовь персонажа к анимации", color = Color.LightGray, fontSize = 11.sp)
             }
             Column(horizontalAlignment = Alignment.End) {
-                TextButton(onClick = onBack) { Text("К персонажам") }
+                TextButton(onClick = onOpenRigging) { Text("Скелет") }
+                TextButton(onClick = onBack) { Text("Назад") }
                 Text(characterName.ifBlank { "Без имени" }, color = Color.LightGray, fontSize = 10.sp)
             }
         }
 
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
             Button(
-                onClick = { imagePicker.launch("image/png") },
+                onClick = { imagePicker.launch("image/*") },
                 enabled = !loading && selectedLayerId != null && frameId != null
             ) {
                 Icon(Icons.Default.AddPhotoAlternate, contentDescription = null)
                 Spacer(Modifier.width(5.dp))
-                Text("Добавить PNG")
+                Text("Импорт изображения")
             }
             Box {
                 OutlinedButton(onClick = { layerMenuOpen = true }) {
