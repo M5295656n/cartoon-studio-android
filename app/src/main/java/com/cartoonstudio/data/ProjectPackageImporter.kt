@@ -195,14 +195,12 @@ class ProjectPackageImporter(context: Context) {
         return StudioProject(
             id = newId,
             name = values.getAsString("name"),
-            mode = ProjectMode.valueOf(source.getString("mode")),
+            mode = ProjectMode.fromStored(source.getString("mode")),
             format = FrameFormat.valueOf(source.getString("frame_format")),
             frameRate = source.getInt("frame_rate"),
-            createdAt = values.getAsLong("created_at"),
-            updatedAt = values.getAsLong("updated_at"),
-            lastOpenedAt = null,
-            characterName = source.optString("character_name").takeIf { !source.isNull("character_name") },
-            workspaceType = source.optString("workspace_type", "PROJECT")
+            createdAt = values.getAsLong("created_at") ?: System.currentTimeMillis(),
+            updatedAt = values.getAsLong("updated_at") ?: System.currentTimeMillis(),
+            lastOpenedAt = null
         )
     }
 
@@ -343,7 +341,7 @@ class ProjectPackageImporter(context: Context) {
         const val APP_SCHEMA_VERSION = 18
         private const val MAX_ENTRIES = 512
         private const val MAX_METADATA_BYTES = 20L * 1024 * 1024
-        private const val MAX_ASSET_BYTES = 100L * 1024 * 1024
-        private const val MAX_TOTAL_BYTES = 300L * 1024 * 1024
+        private const val MAX_ASSET_BYTES = 40L * 1024 * 1024
+        private const val MAX_TOTAL_BYTES = 80L * 1024 * 1024
     }
 }
