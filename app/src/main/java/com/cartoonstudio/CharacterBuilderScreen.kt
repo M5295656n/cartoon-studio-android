@@ -64,6 +64,7 @@ fun CharacterBuilderScreen(
     var joints by remember { mutableStateOf<List<RigJoint>>(emptyList()) }
     var parts by remember { mutableStateOf<List<ProjectImage>>(emptyList()) }
     var bitmaps by remember { mutableStateOf<Map<String, ImageBitmap>>(emptyMap()) }
+    var hitBitmaps by remember { mutableStateOf<Map<String, android.graphics.Bitmap>>(emptyMap()) }
     var selectedPartId by remember { mutableStateOf<String?>(null) }
     var loading by remember { mutableStateOf(true) }
     var error by remember { mutableStateOf<String?>(null) }
@@ -78,14 +79,36 @@ fun CharacterBuilderScreen(
     var characterName by remember { mutableStateOf("") }
     var nameDialogOpen by remember { mutableStateOf(false) }
     var nameDraft by remember { mutableStateOf("") }
+    var partNameDialogOpen by remember { mutableStateOf(false) }
+    var partNameDraft by remember { mutableStateOf("") }
+    var layerNameDialogOpen by remember { mutableStateOf(false) }
+    var layerNameDraft by remember { mutableStateOf("") }
+    var editingLayerId by remember { mutableStateOf<String?>(null) }
     val canvasRatio = project.format.width.toFloat() / project.format.height.toFloat()
     val layerPositions = layers.associate { it.id to it.position }
     val orderedParts = parts.sortedWith(compareBy<ProjectImage>({ layerPositions[it.layerId] ?: 0 }, { parts.indexOf(it) }))
     val visibleParts = orderedParts.filter { part -> layers.firstOrNull { it.id == part.layerId }?.visible != false }
     val latestParts = rememberUpdatedState(visibleParts)
     val latestAllParts = rememberUpdatedState(parts)
+    val latestHitBitmaps = rememberUpdatedState(hitBitmaps)
+
+    fun findHitPart(point: Offset, canvasWidth: Float, canvasHeight: Float): ProjectImage? {
+        return latestParts.value.asReversed().firstOrNull { part ->
+            val pose = part.rigAttachment?.let {
+                RigAttachmentTransform.evaluate(part, it, joints, canvasWidth, canvasHeight)
+            }
+            val local = CharacterPartHitTest.mapToImage(
+                point.x, point.y, part, canvasWidth, canvasHeight, pose
+            ) ?: return@firstOrNull false
+            val bitmap = latestHitBitmaps.value[part.id] ?: return@firstOrNull false
+            val pixelX = (local.x * bitmap.width).toInt().coerceIn(0, bitmap.width - 1)
+            val pixelY = (local.y * bitmap.height).toInt().coerceIn(0, bitmap.height - 1)
+            (bitmap.getPixel(pixelX, pixelY) ushr 24) > 12
+        }
+    }
 
     suspend fun reload() {
+        withContext(Dispatchers.IO) { repository.normalizeDefaultLayerNames(project.id) }
         layers = withContext(Dispatchers.IO) { repository.getLayers(project.id) }
         if (selectedLayerId !in layers.map { it.id }) {
             selectedLayerId = layers.firstOrNull { it.visible && !it.locked }?.id
@@ -102,12 +125,13 @@ fun CharacterBuilderScreen(
         }
         val activeFrame = frameId ?: return
         parts = withContext(Dispatchers.IO) { repository.getImages(project.id, activeFrame) }
-        bitmaps = withContext(Dispatchers.IO) {
+        val decodedParts = withContext(Dispatchers.IO) {
             parts.mapNotNull { part ->
-                val bitmap = BitmapFactory.decodeFile(part.filePath)
-                if (bitmap == null) null else part.id to bitmap.asImageBitmap()
-            }.toMap()
+                BitmapFactory.decodeFile(part.filePath)?.let { bitmap -> part.id to bitmap }
+            }
         }
+        bitmaps = decodedParts.associate { (id, bitmap) -> id to bitmap.asImageBitmap() }
+        hitBitmaps = decodedParts.toMap()
         if (selectedPartId !in parts.map { it.id }) selectedPartId = parts.lastOrNull()?.id
     }
 
@@ -230,28 +254,22 @@ fun CharacterBuilderScreen(
         Text("Перетаскивай детали по скелету. Увеличь масштаб и двигай холст за пустое место для точной подгонки.", color = Color.LightGray, fontSize = 12.sp)
 
         BoxWithConstraints(Modifier.fillMaxWidth().clipToBounds()) {
-            val canvasHeight = (maxWidth / canvasRatio).coerceIn(250.dp, 440.dp)
+            val canvasWidth = minOf(maxWidth, 440.dp * canvasRatio)
+            val canvasHeight = canvasWidth / canvasRatio
             Canvas(
-                Modifier.fillMaxWidth().height(canvasHeight)
+                Modifier.width(canvasWidth).height(canvasHeight).align(Alignment.Center)
                     .background(Color(0xFF242A38), RoundedCornerShape(12.dp))
                     .graphicsLayer { scaleX = canvasZoom; scaleY = canvasZoom; translationX = canvasPan.x; translationY = canvasPan.y }
                     .pointerInput(Unit) {
                         detectTapGestures { point ->
-                            val hit = latestParts.value.asReversed().firstOrNull { part ->
-                                point.x >= part.x * size.width && point.x <= (part.x + part.width) * size.width &&
-                                    point.y >= part.y * size.height && point.y <= (part.y + part.height) * size.height
-                            }
-                            selectedPartId = hit?.id
+                            selectedPartId = findHitPart(point, size.width.toFloat(), size.height.toFloat())?.id
                         }
                     }
                     .pointerInput(Unit) {
                         var activeId: String? = null
                         detectDragGestures(
                             onDragStart = { point ->
-                                activeId = latestParts.value.asReversed().firstOrNull { part ->
-                                    point.x >= part.x * size.width && point.x <= (part.x + part.width) * size.width &&
-                                        point.y >= part.y * size.height && point.y <= (part.y + part.height) * size.height
-                                }?.id
+                                activeId = findHitPart(point, size.width.toFloat(), size.height.toFloat())?.id
                                 selectedPartId = activeId
                             },
                             onDrag = { change, amount ->
@@ -301,20 +319,24 @@ fun CharacterBuilderScreen(
                         translate(attachmentPose.translateX, attachmentPose.translateY) {
                             rotate(attachmentPose.rotationDegrees, Offset(attachmentPose.pivotX, attachmentPose.pivotY)) {
                                 drawImage(bitmap, dstOffset = IntOffset(left, top), dstSize = IntSize(width, height))
+                                if (part.id == selectedPartId) drawRect(
+                                    color = BuilderAccent,
+                                    topLeft = Offset(left.toFloat(), top.toFloat()),
+                                    size = androidx.compose.ui.geometry.Size(width.toFloat(), height.toFloat()),
+                                    style = androidx.compose.ui.graphics.drawscope.Stroke(width = 3f)
+                                )
                             }
                         }
                     } else {
                         rotate(part.rotation, center) {
                             drawImage(bitmap, dstOffset = IntOffset(left, top), dstSize = IntSize(width, height))
+                            if (part.id == selectedPartId) drawRect(
+                                color = BuilderAccent,
+                                topLeft = Offset(left.toFloat(), top.toFloat()),
+                                size = androidx.compose.ui.geometry.Size(width.toFloat(), height.toFloat()),
+                                style = androidx.compose.ui.graphics.drawscope.Stroke(width = 3f)
+                            )
                         }
-                    }
-                    if (part.id == selectedPartId) {
-                        drawRect(
-                            color = BuilderAccent,
-                            topLeft = Offset(left.toFloat(), top.toFloat()),
-                            size = androidx.compose.ui.geometry.Size(width.toFloat(), height.toFloat()),
-                            style = androidx.compose.ui.graphics.drawscope.Stroke(width = 3f)
-                        )
                     }
                 }
                 val byId = joints.associateBy { it.id }
@@ -339,7 +361,11 @@ fun CharacterBuilderScreen(
         if (selectedPart != null) {
             Card(colors = CardDefaults.cardColors(containerColor = BuilderPanel)) {
                 Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("Выбрана часть персонажа", color = BuilderAccent, fontSize = 13.sp)
+                    Text(selectedPart.displayName.ifBlank { "Часть без названия" }, color = BuilderAccent, fontSize = 14.sp)
+                    OutlinedButton(onClick = {
+                        partNameDraft = selectedPart.displayName
+                        partNameDialogOpen = true
+                    }) { Text("Изменить название части") }
                     Text(
                         if (selectedPart.rigAttachment == null) "Пока не привязана к скелету"
                         else "Привязана к суставу: ${joints.firstOrNull { it.id == selectedPart.rigAttachment.jointId }?.name ?: "неизвестно"}",
@@ -351,10 +377,11 @@ fun CharacterBuilderScreen(
                             0.9f,
                             0.9f * selectedBitmap.width.toFloat() /
                                 (canvasRatio * selectedBitmap.height.toFloat())
-                        ).coerceAtLeast(0.04f)
+                        )
+                        val minWidthForAspect = minOf(0.04f, maxWidthForAspect)
                         Text("Размер детали · ${(selectedPart.width * 100f).toInt()}% ширины холста", color = Color.White, fontSize = 12.sp)
                         Slider(
-                            value = selectedPart.width.coerceIn(0.04f, maxWidthForAspect),
+                            value = selectedPart.width.coerceIn(minWidthForAspect, maxWidthForAspect),
                             onValueChange = { newWidth ->
                                 val newHeight = CharacterPartSizing.heightForWidth(
                                     newWidth, selectedBitmap.width, selectedBitmap.height, canvasRatio
@@ -378,7 +405,7 @@ fun CharacterBuilderScreen(
                                     }
                                 }
                             },
-                            valueRange = 0.04f..maxWidthForAspect
+                            valueRange = minWidthForAspect..maxWidthForAspect
                         )
                     }
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -468,6 +495,11 @@ fun CharacterBuilderScreen(
                     )
                 }
                 TextButton(onClick = {
+                    editingLayerId = layer.id
+                    layerNameDraft = layer.name
+                    layerNameDialogOpen = true
+                }) { Text("✎") }
+                TextButton(onClick = {
                     scope.launch {
                         try {
                             withContext(Dispatchers.IO) { repository.setLayerVisibility(layer.id, !layer.visible) }
@@ -505,7 +537,7 @@ fun CharacterBuilderScreen(
                 )
             ) {
                 Text(
-                    "Часть ${parts.indexOf(part) + 1}" + if (part.rigAttachment != null) " · привязана" else " · не привязана",
+                    part.displayName.ifBlank { "Часть ${parts.indexOf(part) + 1}" } + if (part.rigAttachment != null) " · привязана" else " · не привязана",
                     color = if (part.id == selectedPartId) BuilderAccent else Color.White,
                     modifier = Modifier.weight(1f)
                 )
@@ -535,6 +567,63 @@ fun CharacterBuilderScreen(
                     }) { Text("Сохранить") }
                 },
                 dismissButton = { TextButton(onClick = { nameDialogOpen = false }) { Text("Отмена") } }
+            )
+        }
+        if (partNameDialogOpen && selectedPart != null) {
+            AlertDialog(
+                onDismissRequest = { partNameDialogOpen = false },
+                title = { Text("Название части персонажа") },
+                text = {
+                    OutlinedTextField(
+                        value = partNameDraft,
+                        onValueChange = { partNameDraft = it.take(60) },
+                        label = { Text("Например, Голова или Шея") },
+                        singleLine = true
+                    )
+                },
+                confirmButton = {
+                    TextButton(enabled = partNameDraft.isNotBlank(), onClick = {
+                        val partId = selectedPart.id
+                        scope.launch {
+                            try {
+                                withContext(Dispatchers.IO) { repository.updateImageName(project.id, partId, partNameDraft) }
+                                reload()
+                                selectedPartId = partId
+                                partNameDialogOpen = false
+                            } catch (e: Exception) { error = e.message ?: "Не удалось сохранить название части" }
+                        }
+                    }) { Text("Сохранить") }
+                },
+                dismissButton = { TextButton(onClick = { partNameDialogOpen = false }) { Text("Отмена") } }
+            )
+        }
+        if (layerNameDialogOpen && editingLayerId != null) {
+            AlertDialog(
+                onDismissRequest = { layerNameDialogOpen = false; editingLayerId = null },
+                title = { Text("Название слоя") },
+                text = {
+                    OutlinedTextField(
+                        value = layerNameDraft,
+                        onValueChange = { layerNameDraft = it.take(60) },
+                        label = { Text("Например, Голова") },
+                        singleLine = true
+                    )
+                },
+                confirmButton = {
+                    TextButton(enabled = layerNameDraft.isNotBlank(), onClick = {
+                        val layerId = editingLayerId ?: return@TextButton
+                        scope.launch {
+                            try {
+                                withContext(Dispatchers.IO) { repository.renameLayer(layerId, layerNameDraft) }
+                                reload()
+                                selectedLayerId = layerId
+                                layerNameDialogOpen = false
+                                editingLayerId = null
+                            } catch (e: Exception) { error = e.message ?: "Не удалось переименовать слой" }
+                        }
+                    }) { Text("Сохранить") }
+                },
+                dismissButton = { TextButton(onClick = { layerNameDialogOpen = false; editingLayerId = null }) { Text("Отмена") } }
             )
         }
         if (bindingDialogOpen && selectedPart != null) {
@@ -592,6 +681,9 @@ fun CharacterBuilderScreen(
                                         )
                                         withContext(Dispatchers.IO) {
                                             repository.bindImageToJoint(project.id, objectId, joint.id, pivot.first, pivot.second, restAngle)
+                                            if (part.displayName.isBlank()) {
+                                                repository.updateImageName(project.id, objectId, joint.name)
+                                            }
                                         }
                                         reload()
                                         selectedPartId = objectId

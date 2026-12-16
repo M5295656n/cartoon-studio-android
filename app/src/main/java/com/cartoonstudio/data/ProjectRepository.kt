@@ -101,9 +101,52 @@ class ProjectRepository(context: Context) {
         return result
     }
 
-    fun addLayer(projectId: String): ProjectLayer {
+    fun normalizeDefaultLayerNames(projectId: String) {
         val layers = getLayers(projectId)
-        val layer = ProjectLayer(UUID.randomUUID().toString(), projectId, "Слой ${layers.size + 1}", layers.size, true)
+        val genericName = Regex("^слой \\d+$")
+        val usedCustomNames = layers
+            .filterNot { genericName.matches(it.name.trim().lowercase()) }
+            .map { it.name.trim().lowercase() }
+            .toMutableSet()
+        val db = database.writableDatabase
+        db.beginTransaction()
+        try {
+            var number = 1
+            layers.forEach { layer ->
+                if (genericName.matches(layer.name.trim().lowercase())) {
+                    var candidate = "Слой $number"
+                    while (candidate.lowercase() in usedCustomNames) {
+                        number++
+                        candidate = "Слой $number"
+                    }
+                    if (layer.name != candidate) {
+                        db.update("project_layers", ContentValues().apply { put("name", candidate) },
+                            "id = ? AND project_id = ?", arrayOf(layer.id, projectId))
+                    }
+                    usedCustomNames += candidate.lowercase()
+                    number++
+                }
+            }
+            layers.forEachIndexed { index, layer ->
+                db.update("project_layers", ContentValues().apply { put("position", index) },
+                    "id = ? AND project_id = ?", arrayOf(layer.id, projectId))
+            }
+            db.setTransactionSuccessful()
+        } finally { db.endTransaction() }
+    }
+
+    fun addLayer(projectId: String): ProjectLayer {
+        normalizeDefaultLayerNames(projectId)
+        val layers = getLayers(projectId)
+        val used = layers.map { it.name.trim().lowercase() }.toSet()
+        var number = 1
+        var name = "Слой $number"
+        while (name.lowercase() in used) {
+            number++
+            name = "Слой $number"
+        }
+        val position = (layers.maxOfOrNull { it.position } ?: -1) + 1
+        val layer = ProjectLayer(UUID.randomUUID().toString(), projectId, name, position, true)
         database.writableDatabase.insertOrThrow("project_layers", null, layer.toValues())
         touchProject(projectId)
         return layer
@@ -375,17 +418,19 @@ class ProjectRepository(context: Context) {
         x: Float = 0.25f,
         y: Float = 0.25f,
         width: Float = 0.5f,
-        height: Float = 0.5f
+        height: Float = 0.5f,
+        displayName: String = ""
     ): ProjectImage {
         require(filePath.isNotBlank()) { "Файл изображения не указан" }
         require(width > 0f && height > 0f && x >= 0f && y >= 0f && x + width <= 1f && y + height <= 1f) {
             "Неверные размеры или положение изображения"
         }
-        val image = ProjectImage(UUID.randomUUID().toString(), projectId, layerId, frameId, filePath, x, y, width, height)
+        val image = ProjectImage(UUID.randomUUID().toString(), projectId, layerId, frameId, filePath, x, y, width, height, displayName = displayName)
         val values = ContentValues().apply {
             put("id", image.id); put("project_id", projectId); put("layer_id", layerId)
             put("frame_id", frameId); put("file_path", filePath)
             put("x", x); put("y", y); put("width", width); put("height", height)
+            put("display_name", displayName)
             put("created_at", System.currentTimeMillis())
         }
         database.writableDatabase.insertOrThrow("project_images", null, values)
@@ -408,6 +453,7 @@ class ProjectRepository(context: Context) {
                 put("project_id", projectId)
                 put("layer_id", source.layerId)
                 put("file_path", source.filePath)
+                put("display_name", source.displayName)
                 put("created_at", System.currentTimeMillis())
             })
             db.insertOrThrow("image_keyframes", null, keyframeValues(objectId, frameId, source))
@@ -596,7 +642,8 @@ class ProjectRepository(context: Context) {
                 c.getFloat(c.getColumnIndexOrThrow("y")),
                 c.getFloat(c.getColumnIndexOrThrow("width")),
                 c.getFloat(c.getColumnIndexOrThrow("height")),
-                c.getFloat(c.getColumnIndexOrThrow("rotation"))
+                c.getFloat(c.getColumnIndexOrThrow("rotation")),
+                displayName = c.getString(c.getColumnIndexOrThrow("display_name"))
             )
         }
 
@@ -646,7 +693,8 @@ class ProjectRepository(context: Context) {
                     height = transform.height,
                     rotation = transform.rotation,
                     animationObjectId = objectId,
-                    rigAttachment = attachments[objectId]
+                    rigAttachment = attachments[objectId],
+                    displayName = objectCursor.getString(objectCursor.getColumnIndexOrThrow("display_name"))
                 )
             }
         }
@@ -675,6 +723,19 @@ class ProjectRepository(context: Context) {
         check(database.writableDatabase.update(
             "project_images", values, "id = ? AND project_id = ?", arrayOf(image.id, projectId)
         ) == 1) { "Изображение не найдено" }
+        touchProject(projectId)
+    }
+
+    fun updateImageName(projectId: String, imageId: String, name: String) {
+        val clean = name.trim()
+        require(clean.isNotEmpty()) { "Название части не может быть пустым" }
+        require(clean.length <= 60) { "Название части не должно быть длиннее 60 символов" }
+        val values = ContentValues().apply { put("display_name", clean) }
+        val db = database.writableDatabase
+        val updatedObject = db.update("animated_objects", values, "id = ? AND project_id = ?", arrayOf(imageId, projectId))
+        val updatedImage = if (updatedObject == 1) 0 else
+            db.update("project_images", values, "id = ? AND project_id = ?", arrayOf(imageId, projectId))
+        check(updatedObject == 1 || updatedImage == 1) { "Часть персонажа не найдена" }
         touchProject(projectId)
     }
 

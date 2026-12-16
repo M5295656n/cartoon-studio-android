@@ -103,6 +103,7 @@ internal class ProjectDatabase(context: Context) :
                 width REAL NOT NULL,
                 height REAL NOT NULL,
                 rotation REAL NOT NULL DEFAULT 0,
+                display_name TEXT NOT NULL DEFAULT '',
                 created_at INTEGER NOT NULL,
                 FOREIGN KEY(project_id) REFERENCES projects(id) ON DELETE CASCADE,
                 FOREIGN KEY(layer_id) REFERENCES project_layers(id) ON DELETE CASCADE,
@@ -120,6 +121,7 @@ internal class ProjectDatabase(context: Context) :
                 project_id TEXT NOT NULL,
                 layer_id TEXT NOT NULL,
                 file_path TEXT NOT NULL,
+                display_name TEXT NOT NULL DEFAULT '',
                 created_at INTEGER NOT NULL,
                 FOREIGN KEY(project_id) REFERENCES projects(id) ON DELETE CASCADE,
                 FOREIGN KEY(layer_id) REFERENCES project_layers(id) ON DELETE CASCADE
@@ -215,10 +217,14 @@ internal class ProjectDatabase(context: Context) :
         if (oldVersion < 9) createRigTables(db)
         if (oldVersion < 10) createRigAttachmentTable(db)
         if (oldVersion < 11) db.execSQL("ALTER TABLE projects ADD COLUMN character_name TEXT")
+        if (oldVersion < 12) {
+            if (oldVersion >= 5) db.execSQL("ALTER TABLE project_images ADD COLUMN display_name TEXT NOT NULL DEFAULT ''")
+            if (oldVersion >= 7) db.execSQL("ALTER TABLE animated_objects ADD COLUMN display_name TEXT NOT NULL DEFAULT ''")
+        }
     }
 
     companion object {
         private const val DATABASE_NAME = "cartoon_studio_projects.db"
-        private const val DATABASE_VERSION = 11
+        private const val DATABASE_VERSION = 12
     }
 }
