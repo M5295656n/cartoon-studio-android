@@ -1114,7 +1114,7 @@ fun ProjectEditorScreen(project: StudioProject, repository: ProjectRepository, o
                                     glowMaskMode = !glowMaskMode
                                     glowMaskDraft = emptyList()
                                     glowMaskZoom = 1f
-                                    glowMaskPan = Offset.Zero
+                                    glowMaskPanX = 0f; glowMaskPanY = 0f
                                 }
                             }) { Text(if (glowMaskMode) "Готово" else "Рисовать маску") }
                             TextButton(onClick = {
@@ -1143,7 +1143,7 @@ fun ProjectEditorScreen(project: StudioProject, repository: ProjectRepository, o
                                     onValueChange = { glowMaskZoom = it }
                                 )
                                 Text("${glowMaskZoom.toInt()}×", color = Color.White, fontSize = 11.sp)
-                                TextButton(onClick = { glowMaskZoom = 1f; glowMaskPan = Offset.Zero }) { Text("Сброс") }
+                                TextButton(onClick = { glowMaskZoom = 1f; glowMaskPanX = 0f; glowMaskPanY = 0f }) { Text("Сброс") }
                             }
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Text("Кисть", color = Color.LightGray, fontSize = 11.sp)
