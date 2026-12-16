@@ -217,9 +217,9 @@ class ProjectRepository(context: Context) {
             db.update("projects", ContentValues().apply {
                 put("name", "Персонаж · $clean"); put("character_name", clean); put("updated_at", now)
             }, "id = ?", arrayOf(projectId))
+            touchProject(projectId)
             db.setTransactionSuccessful()
         } finally { db.endTransaction() }
-        touchProject(projectId)
     }
 
     fun deleteCharacter(characterId: String) {
