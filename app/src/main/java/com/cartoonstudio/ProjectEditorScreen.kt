@@ -1,6 +1,12 @@
 package com.cartoonstudio
 
+import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.BlurMaskFilter
+import android.graphics.Canvas as AndroidCanvas
+import android.graphics.Paint
+import android.graphics.PorterDuff
+import android.graphics.PorterDuffColorFilter
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Canvas
@@ -53,6 +59,7 @@ import com.cartoonstudio.data.StudioCharacter
 import kotlinx.coroutines.Dispatchers
 import androidx.compose.runtime.withFrameNanos
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.util.UUID
@@ -68,9 +75,31 @@ private fun decodeProjectImage(path: String): android.graphics.Bitmap? {
     }
     return BitmapFactory.decodeFile(path, BitmapFactory.Options().apply {
         inSampleSize = sampleSize
-        inPreferredConfig = android.graphics.Bitmap.Config.ARGB_8888
+        inPreferredConfig = Bitmap.Config.ARGB_8888
     })
 }
+
+private fun createGlowPreview(path: String, color: Long, radiusFraction: Float): Bitmap? {
+    val source = decodeProjectImage(path) ?: return null
+    val radius = (minOf(source.width, source.height) * radiusFraction).coerceIn(2f, 80f)
+    val padding = (radius * 2f).toInt().coerceAtLeast(4)
+    val output = Bitmap.createBitmap(
+        source.width + padding * 2,
+        source.height + padding * 2,
+        Bitmap.Config.ARGB_8888
+    )
+    val canvas = AndroidCanvas(output)
+    val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply {
+        maskFilter = BlurMaskFilter(radius, BlurMaskFilter.Blur.NORMAL)
+        colorFilter = PorterDuffColorFilter(color.toInt(), PorterDuff.Mode.SRC_IN)
+    }
+    canvas.drawBitmap(source, padding.toFloat(), padding.toFloat(), paint)
+    source.recycle()
+    return output
+}
+
+private fun glowCacheKey(image: ProjectImage): String =
+    image.id + "|" + image.filePath + "|" + image.glowColor + "|" + image.glowRadius
 
 private val EditorBackground = Color(0xFF10131B)
 private val EditorPanel = Color(0xFF1B2130)
@@ -125,6 +154,7 @@ fun ProjectEditorScreen(project: StudioProject, repository: ProjectRepository, o
     var objectTracks by remember { mutableStateOf<List<AnimatedObjectTrack>>(emptyList()) }
     var keyframeNotice by remember { mutableStateOf<String?>(null) }
     var decodedImages by remember { mutableStateOf<Map<String, ImageBitmap>>(emptyMap()) }
+    var glowPreviews by remember { mutableStateOf<Map<String, ImageBitmap>>(emptyMap()) }
     val context = LocalContext.current
     var frameIndex by remember { mutableIntStateOf(0) }
     var playbackPosition by remember { mutableFloatStateOf(0f) }
@@ -245,6 +275,22 @@ fun ProjectEditorScreen(project: StudioProject, repository: ProjectRepository, o
             catch (e: Exception) { error = e.message ?: "Не удалось загрузить скелет" }
         }
     }
+    val glowTargets = imagePreviews.values.flatten().filter { it.glowEnabled }.distinctBy { glowCacheKey(it) }
+    val glowSignature = glowTargets.joinToString(";") { glowCacheKey(it) }
+    LaunchedEffect(glowSignature) {
+        delay(120)
+        val requiredKeys = glowTargets.map { glowCacheKey(it) }.toSet()
+        val retained = glowPreviews.filterKeys { it in requiredKeys }
+        val missing = glowTargets.filter { glowCacheKey(it) !in retained }
+        val generated = withContext(Dispatchers.IO) {
+            missing.mapNotNull { image ->
+                createGlowPreview(image.filePath, image.glowColor, image.glowRadius)
+                    ?.let { glowCacheKey(image) to it.asImageBitmap() }
+            }.toMap()
+        }
+        glowPreviews = retained + generated
+    }
+
     LaunchedEffect(currentFrame?.id) { redoStrokes = emptyList() }
     LaunchedEffect(currentFrame?.id, isPlaying) {
         // During playback, use the already loaded frame cache. Reading SQLite for
@@ -283,6 +329,25 @@ fun ProjectEditorScreen(project: StudioProject, repository: ProjectRepository, o
     val selectedImage = imagePreviews[currentFrame?.id].orEmpty().firstOrNull { it.id == selectedImageId && it.layerId in visibleLayerIds && it.layerId in unlockedLayerIds }
     val selectedObjectTrack = selectedImage?.animationObjectId?.let { id -> objectTracks.firstOrNull { it.id == id } }
     val selectedFrameHasKeyframe = currentFrame?.position?.let { it in selectedObjectTrack?.keyframePositions.orEmpty() } == true
+
+    fun persistGlow(image: ProjectImage) {
+        scope.launch {
+            try {
+                withContext(Dispatchers.IO) { repository.updateImageGlow(project.id, image) }
+            } catch (e: Exception) {
+                error = e.message ?: "Не удалось сохранить настройки свечения"
+            }
+        }
+    }
+
+    fun changeSelectedGlow(transform: (ProjectImage) -> ProjectImage, persist: Boolean = false) {
+        val image = selectedImage ?: return
+        val updated = transform(image)
+        imagePreviews = imagePreviews.mapValues { (_, images) ->
+            images.map { if (it.id == updated.id) updated else it }
+        }
+        if (persist) persistGlow(updated)
+    }
 
     fun imageContains(image: ProjectImage, point: NormalizedPoint): Boolean {
         val attachment = image.rigAttachment ?: return ProjectImageTransform.contains(image, point)
@@ -349,7 +414,9 @@ fun ProjectEditorScreen(project: StudioProject, repository: ProjectRepository, o
                 y = image.y + (next.y - image.y) * imageProgress,
                 width = image.width + (next.width - image.width) * imageProgress,
                 height = image.height + (next.height - image.height) * imageProgress,
-                rotation = image.rotation + rotationDelta * imageProgress
+                rotation = image.rotation + rotationDelta * imageProgress,
+                glowIntensity = image.glowIntensity +
+                    (next.glowIntensity - image.glowIntensity) * imageProgress
             )
         }
     }
@@ -564,6 +631,18 @@ fun ProjectEditorScreen(project: StudioProject, repository: ProjectRepository, o
                                 RigAttachmentTransform.evaluate(image, it, rigJoints, size.width, size.height)
                             }
                             val drawPart: DrawScope.() -> Unit = {
+                                val glowBitmap = if (image.glowEnabled) glowPreviews[glowCacheKey(image)] else null
+                                if (glowBitmap != null) {
+                                    val padX = (glowBitmap.width - bitmap.width) * 0.5f * width / bitmap.width
+                                    val padY = (glowBitmap.height - bitmap.height) * 0.5f * height / bitmap.height
+                                    drawImage(
+                                        image = glowBitmap,
+                                        dstOffset = IntOffset((left - padX).toInt(), (top - padY).toInt()),
+                                        dstSize = IntSize((width + padX * 2f).toInt().coerceAtLeast(1),
+                                            (height + padY * 2f).toInt().coerceAtLeast(1)),
+                                        alpha = image.glowIntensity.coerceIn(0f, 1f)
+                                    )
+                                }
                                 drawImage(
                                     image = bitmap,
                                     dstOffset = IntOffset(left.toInt(), top.toInt()),
@@ -703,6 +782,66 @@ fun ProjectEditorScreen(project: StudioProject, repository: ProjectRepository, o
                         }
                     )
                     Text("${(selectedImage.opacity * 100).toInt()}%", color = Color.White, fontSize = 12.sp)
+                }
+                Column(
+                    Modifier.fillMaxWidth().background(EditorPanel, RoundedCornerShape(8.dp)).padding(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("СВЕЧЕНИЕ", color = Color.White, fontSize = 11.sp, modifier = Modifier.weight(1f))
+                        TextButton(onClick = {
+                            changeSelectedGlow({ it.copy(glowEnabled = !it.glowEnabled) }, persist = true)
+                        }) {
+                            Text(if (selectedImage.glowEnabled) "Включено" else "Выключено")
+                        }
+                    }
+                    if (selectedImage.glowEnabled) {
+                        Text("Цвет", color = Color.LightGray, fontSize = 11.sp)
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                            listOf(0xFFFFC857L, 0xFFFFFFFFL, 0xFF80DEEA, 0xFFFF80AB, 0xFF90CAF9, 0xFFFF7043L).forEach { color ->
+                                Box(
+                                    Modifier.size(26.dp)
+                                        .background(Color(color.toULong()), RoundedCornerShape(50))
+                                        .border(
+                                            if (selectedImage.glowColor == color) 2.dp else 1.dp,
+                                            if (selectedImage.glowColor == color) Color.White else Color.Gray,
+                                            RoundedCornerShape(50)
+                                        )
+                                        .pointerInput(selectedImage.id, color) {
+                                            detectTapGestures { changeSelectedGlow({ it.copy(glowColor = color) }, persist = true) }
+                                        }
+                                )
+                            }
+                        }
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text("Мягкость", color = Color.LightGray, fontSize = 11.sp)
+                            Slider(
+                                modifier = Modifier.weight(1f).padding(horizontal = 8.dp),
+                                value = selectedImage.glowRadius.coerceIn(0.02f, 0.18f),
+                                valueRange = 0.02f..0.18f,
+                                onValueChange = { radius -> changeSelectedGlow({ it.copy(glowRadius = radius) }) },
+                                onValueChangeFinished = {
+                                    imagePreviews.values.flatten().firstOrNull { it.id == selectedImage.id }?.let(::persistGlow)
+                                }
+                            )
+                        }
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text("Яркость", color = Color.LightGray, fontSize = 11.sp)
+                            Slider(
+                                modifier = Modifier.weight(1f).padding(horizontal = 8.dp),
+                                value = selectedImage.glowIntensity.coerceIn(0f, 1f),
+                                onValueChange = { intensity -> changeSelectedGlow({ it.copy(glowIntensity = intensity) }) },
+                                onValueChangeFinished = {
+                                    val updated = imagePreviews.values.flatten().firstOrNull { it.id == selectedImage.id }
+                                    if (updated != null) {
+                                        if (updated.animationObjectId == null) persistGlow(updated)
+                                        else keyframeNotice = "Яркость свечения изменена. Нажми «Сохранить ключ» для анимации."
+                                    }
+                                }
+                            )
+                            Text("${(selectedImage.glowIntensity * 100).toInt()}%", color = Color.White, fontSize = 11.sp)
+                        }
+                    }
                 }
             }
             if (showRigBindingDialog && selectedImage != null) {

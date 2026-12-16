@@ -21,6 +21,7 @@ internal class ProjectDatabase(context: Context) :
         addFrameReferenceColumn(db)
         createProjectImagesTable(db)
         createAnimatedObjectTables(db)
+        addGlowColumns(db)
         createRigTables(db)
         createRigAttachmentTable(db)
     }
@@ -158,6 +159,18 @@ internal class ProjectDatabase(context: Context) :
         db.execSQL("CREATE INDEX index_image_keyframes_object ON image_keyframes(animated_object_id)")
     }
 
+    private fun addGlowColumns(db: SQLiteDatabase) {
+        db.execSQL("ALTER TABLE project_images ADD COLUMN glow_enabled INTEGER NOT NULL DEFAULT 0")
+        db.execSQL("ALTER TABLE project_images ADD COLUMN glow_color INTEGER NOT NULL DEFAULT 4294953047")
+        db.execSQL("ALTER TABLE project_images ADD COLUMN glow_intensity REAL NOT NULL DEFAULT 0.8")
+        db.execSQL("ALTER TABLE project_images ADD COLUMN glow_radius REAL NOT NULL DEFAULT 0.08")
+        db.execSQL("ALTER TABLE animated_objects ADD COLUMN glow_enabled INTEGER NOT NULL DEFAULT 0")
+        db.execSQL("ALTER TABLE animated_objects ADD COLUMN glow_color INTEGER NOT NULL DEFAULT 4294953047")
+        db.execSQL("ALTER TABLE animated_objects ADD COLUMN glow_intensity REAL NOT NULL DEFAULT 0.8")
+        db.execSQL("ALTER TABLE animated_objects ADD COLUMN glow_radius REAL NOT NULL DEFAULT 0.08")
+        db.execSQL("ALTER TABLE image_keyframes ADD COLUMN glow_intensity REAL NOT NULL DEFAULT 0.8")
+    }
+
     private fun createRigTables(db: SQLiteDatabase) {
         db.execSQL(
             """CREATE TABLE rig_joints (
@@ -273,10 +286,11 @@ internal class ProjectDatabase(context: Context) :
             db.execSQL("ALTER TABLE project_images ADD COLUMN opacity REAL NOT NULL DEFAULT 1")
             db.execSQL("ALTER TABLE image_keyframes ADD COLUMN opacity REAL NOT NULL DEFAULT 1")
         }
+        if (oldVersion < 16) addGlowColumns(db)
     }
 
     companion object {
         private const val DATABASE_NAME = "cartoon_studio_projects.db"
-        private const val DATABASE_VERSION = 15
+        private const val DATABASE_VERSION = 16
     }
 }

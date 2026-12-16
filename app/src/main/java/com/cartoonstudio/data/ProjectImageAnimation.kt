@@ -7,7 +7,8 @@ data class ImageTransformKeyframe(
     val width: Float,
     val height: Float,
     val rotation: Float,
-    val opacity: Float = 1f
+    val opacity: Float = 1f,
+    val glowIntensity: Float = 0.8f
 )
 
 object ProjectImageAnimation {
@@ -37,7 +38,8 @@ object ProjectImageAnimation {
             width = lerp(before.width, after.width, progress),
             height = lerp(before.height, after.height, progress),
             rotation = rotation,
-            opacity = lerp(before.opacity, after.opacity, progress).coerceIn(0f, 1f)
+            opacity = lerp(before.opacity, after.opacity, progress).coerceIn(0f, 1f),
+            glowIntensity = lerp(before.glowIntensity, after.glowIntensity, progress).coerceIn(0f, 1f)
         )
     }
 

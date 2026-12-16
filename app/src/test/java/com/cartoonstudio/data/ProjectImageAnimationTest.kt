@@ -71,6 +71,28 @@ class ProjectImageAnimationTest {
     }
 
     @Test
+    fun interpolatesGlowIntensityBetweenKeyframes() {
+        val result = ProjectImageAnimation.evaluate(
+            listOf(key(0, 0.2f).copy(glowIntensity = 0f), key(10, 0.2f).copy(glowIntensity = 1f)),
+            5
+        )
+        assertEquals(0.5f, result!!.glowIntensity, 0.0001f)
+    }
+
+    @Test
+    fun preservesGlowIntensityOutsideKeyframeRange() {
+        val keys = listOf(key(3, 0.2f).copy(glowIntensity = 0.2f), key(8, 0.8f).copy(glowIntensity = 0.9f))
+        assertEquals(0.2f, ProjectImageAnimation.evaluate(keys, 0)!!.glowIntensity, 0.0001f)
+        assertEquals(0.9f, ProjectImageAnimation.evaluate(keys, 12)!!.glowIntensity, 0.0001f)
+    }
+
+    @Test
+    fun existingKeyframesUseDefaultGlowIntensity() {
+        val result = ProjectImageAnimation.evaluate(listOf(key(0, 0.2f)), 4)
+        assertEquals(0.8f, result!!.glowIntensity, 0.0001f)
+    }
+
+    @Test
     fun returnsNullWithoutKeyframes() {
         assertNull(ProjectImageAnimation.evaluate(emptyList(), 4))
     }
