@@ -666,7 +666,7 @@ class ProjectRepository(context: Context) {
         db.beginTransaction()
         try {
             // Temporary negative positions avoid collisions while rewriting the order.
-            db.execSQL("UPDATE animation_frames SET position = -position - 1 WHERE project_id = ?", arrayOf(projectId))
+            db.execSQL("UPDATE animation_frames SET position = -position - 1 WHERE project_id = ? AND scene_id = ?", arrayOf(projectId, sceneId))
             frames.forEachIndexed { index, frame ->
                 db.update(
                     "animation_frames",
