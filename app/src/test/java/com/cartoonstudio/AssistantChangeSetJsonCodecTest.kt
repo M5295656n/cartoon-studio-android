@@ -15,7 +15,8 @@ class AssistantChangeSetJsonCodecTest {
             AssistantCommand.CreateScene("scene-new", "Ночная улица", 1),
             AssistantCommand.EnsureSceneFrameCount("scene-new", 121),
             AssistantCommand.SetLayerVisibility("layer-1", false),
-            AssistantCommand.SetCameraKeyframe("scene-1", 120, 0.45f, 0.6f, 2.25f, -4f)
+            AssistantCommand.SetCameraKeyframe("scene-1", 120, 0.45f, 0.6f, 2.25f, -4f),
+            AssistantCommand.AnimateImageGlow("image-1", "scene-1", 0, 120, 0.85f, 0xFFFFB45AL, 0.08f)
         )
     )
 
@@ -75,12 +76,17 @@ class AssistantChangeSetJsonCodecTest {
             ),
             layers = listOf(
                 com.cartoonstudio.data.AssistantLayerSummary("layer-1", "Дом", 0, true)
+            ),
+            images = listOf(
+                com.cartoonstudio.data.AssistantImageSummary("image-1", "Дом.png", "Дом", "scene-1", 0, true)
             )
         )
         val json = AssistantChangeSetJsonCodec.encodeProjectContext(context)
         org.junit.Assert.assertTrue(json.contains("\"protocol\":\"cartoon-studio-project-context\""))
         org.junit.Assert.assertTrue(json.contains("\"projectName\":\"Ночной дом\""))
         org.junit.Assert.assertTrue(json.contains("\"frameRate\":24"))
+        org.junit.Assert.assertTrue(json.contains("\"hasGlowMask\":true"))
+        org.junit.Assert.assertTrue(json.contains("\"images\":["))
         org.junit.Assert.assertFalse(json.contains("file_path"))
         org.junit.Assert.assertFalse(json.contains("/data/user/"))
     }
