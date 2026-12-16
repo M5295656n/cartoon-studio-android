@@ -26,6 +26,18 @@ class CharacterPartHitTestTest {
     }
 
     @Test
+    fun mapsOffsetPointThroughRotatedAndTranslatedAttachment() {
+        val pose = RigAttachmentPose(
+            translateX = 100f, translateY = 20f, rotationDegrees = 90f,
+            pivotX = 400f, pivotY = 150f
+        )
+        val mapped = CharacterPartHitTest.mapToImage(525f, 70f, part, 1000f, 500f, pose)
+        assertNotNull(mapped)
+        assertEquals(0.25f, mapped!!.x, 0.0001f)
+        assertEquals(0.25f, mapped.y, 0.0001f)
+    }
+
+    @Test
     fun rejectsPointsOutsideTransformedPart() {
         val pose = RigAttachmentPose(100f, 20f, 90f, 400f, 150f)
         assertNull(CharacterPartHitTest.mapToImage(900f, 450f, part, 1000f, 500f, pose))
