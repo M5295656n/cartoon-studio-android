@@ -14,5 +14,9 @@ data class ProjectImage(
     val animationObjectId: String? = null,
     val rigAttachment: RigAttachment? = null,
     val displayName: String = "",
-    val opacity: Float = 1f
+    val opacity: Float = 1f,
+    val glowEnabled: Boolean = false,
+    val glowColor: Long = 0xFFFFC857L,
+    val glowIntensity: Float = 0.8f,
+    val glowRadius: Float = 0.08f
 )
