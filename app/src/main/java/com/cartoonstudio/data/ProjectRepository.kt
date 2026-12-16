@@ -324,6 +324,15 @@ class ProjectRepository(context: Context) {
         ).use { cursor ->
             if (cursor.moveToFirst() && !cursor.isNull(0)) cursor.getInt(0) else 0
         }
+        val sceneFrameCounts = linkedMapOf<String, Int>()
+        db.rawQuery(
+            "SELECT scene_id, MAX(position) FROM animation_frames WHERE project_id = ? AND scene_id IS NOT NULL GROUP BY scene_id",
+            arrayOf(projectId)
+        ).use { cursor ->
+            while (cursor.moveToNext()) {
+                sceneFrameCounts[cursor.getString(0)] = if (cursor.isNull(1)) 0 else cursor.getInt(1) + 1
+            }
+        }
 
         return AssistantProjectSnapshot(
             projectId = project.first,
@@ -331,7 +340,8 @@ class ProjectRepository(context: Context) {
             sceneIds = sceneIds,
             layerIds = layerIds,
             frameRate = project.third,
-            maxFramePosition = maxFramePosition
+            maxFramePosition = maxFramePosition,
+            sceneFrameCounts = sceneFrameCounts
         )
     }
 
@@ -352,6 +362,7 @@ class ProjectRepository(context: Context) {
             require(validation.isValid) { validation.errors.joinToString("\\n") }
 
             val createdSceneIds = mutableListOf<String>()
+            val createdFrameIds = mutableListOf<String>()
             val previousLayerVisibility = linkedMapOf<String, Boolean>()
             val previousCameraKeyframes = mutableListOf<CameraKeyframe>()
             val changedCameraKeys = mutableListOf<Pair<String, Int>>()
@@ -374,6 +385,24 @@ class ProjectRepository(context: Context) {
                             AnimationFrame(UUID.randomUUID().toString(), changeSet.projectId, "Кадр 1", 0, scene.id).toValues()
                         )
                         createdSceneIds += scene.id
+                    }
+                    is AssistantCommand.EnsureSceneFrameCount -> {
+                        val lastPosition = db.rawQuery(
+                            "SELECT MAX(position) FROM animation_frames WHERE project_id = ? AND scene_id = ?",
+                            arrayOf(changeSet.projectId, command.sceneId)
+                        ).use { cursor ->
+                            if (cursor.moveToFirst() && !cursor.isNull(0)) cursor.getInt(0) else -1
+                        }
+                        for (position in (lastPosition + 1) until command.frameCount) {
+                            val frameId = UUID.randomUUID().toString()
+                            db.insertOrThrow(
+                                "animation_frames", null,
+                                AnimationFrame(
+                                    frameId, changeSet.projectId, "Кадр ${position + 1}", position, command.sceneId
+                                ).toValues()
+                            )
+                            createdFrameIds += frameId
+                        }
                     }
                     is AssistantCommand.SetLayerVisibility -> {
                         val current = db.query(
@@ -428,6 +457,7 @@ class ProjectRepository(context: Context) {
                 projectId = changeSet.projectId,
                 appliedRevision = appliedRevision,
                 createdSceneIds = createdSceneIds,
+                createdFrameIds = createdFrameIds,
                 previousLayerVisibility = previousLayerVisibility,
                 changedCameraKeys = changedCameraKeys,
                 previousCameraKeyframes = previousCameraKeyframes
@@ -445,6 +475,9 @@ class ProjectRepository(context: Context) {
             val current = getAssistantSnapshot(token.projectId)
             check(current.revision == token.appliedRevision) {
                 "После применения команд проект уже изменился. Отмена небезопасна."
+            }
+            token.createdFrameIds.asReversed().forEach { frameId ->
+                db.delete("animation_frames", "id = ? AND project_id = ?", arrayOf(frameId, token.projectId))
             }
             token.createdSceneIds.asReversed().forEach { sceneId ->
                 db.delete("project_scenes", "id = ? AND project_id = ?", arrayOf(sceneId, token.projectId))
