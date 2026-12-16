@@ -13,7 +13,6 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.detectDragGestures
-import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
@@ -39,6 +38,10 @@ import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.awaitEachGesture
+import androidx.compose.ui.input.pointer.awaitFirstDown
+import androidx.compose.ui.input.pointer.calculatePan
+import androidx.compose.ui.input.pointer.calculateZoom
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.IntOffset
@@ -99,6 +102,9 @@ private fun parseGlowMask(encoded: String): List<Pair<Float, List<NormalizedPoin
     }
 
 private fun createGlowPreview(path: String, color: Long, radiusFraction: Float, glowMask: String): Bitmap? {
+    // Do not blur the entire rectangular source: opaque backgrounds create a colored square.
+    // A glow is rendered only after the user has defined a mask.
+    if (glowMask.isBlank()) return null
     var source: Bitmap? = null
     var output: Bitmap? = null
     return try {
@@ -723,9 +729,21 @@ fun ProjectEditorScreen(project: StudioProject, repository: ProjectRepository, o
                         }
                         .pointerInput(glowMaskMode) {
                             if (glowMaskMode) {
-                                detectTransformGestures { _, pan, zoom, _ ->
-                                    glowMaskZoom = (glowMaskZoom * zoom).coerceIn(1f, 6f)
-                                    glowMaskPan = glowMaskPan + pan
+                                // One finger paints. Two or more fingers pan and zoom.
+                                awaitEachGesture {
+                                    awaitFirstDown(requireUnconsumed = false)
+                                    do {
+                                        val event = awaitPointerEvent()
+                                        if (event.changes.count { it.pressed } >= 2) {
+                                            val zoomChange = event.calculateZoom()
+                                            val panChange = event.calculatePan()
+                                            glowMaskZoom = (glowMaskZoom * zoomChange).coerceIn(1f, 6f)
+                                            glowMaskPan = glowMaskPan + panChange
+                                            event.changes.forEach { change ->
+                                                if (change.pressed) change.consume()
+                                            }
+                                        }
+                                    } while (event.changes.any { it.pressed })
                                 }
                             }
                         }
