@@ -20,7 +20,10 @@ data class AssistantProjectSnapshot(
     val layerIds: Set<String>,
     val frameRate: Int,
     val maxFramePosition: Int,
-    val sceneFrameCounts: Map<String, Int> = emptyMap()
+    val sceneFrameCounts: Map<String, Int> = emptyMap(),
+    val imageSceneIds: Map<String, String> = emptyMap(),
+    val imageFramePositions: Map<String, Int> = emptyMap(),
+    val imageIdsWithMasks: Set<String> = emptySet()
 )
 
 data class AssistantChangeSet(
@@ -67,6 +70,19 @@ sealed interface AssistantCommand {
         override val description: String =
             "Изменить положение камеры на кадре $framePosition"
     }
+
+    data class AnimateImageGlow(
+        val imageId: String,
+        val sceneId: String,
+        val startFramePosition: Int,
+        val endFramePosition: Int,
+        val targetIntensity: Float,
+        val glowColor: Long,
+        val glowRadius: Float
+    ) : AssistantCommand {
+        override val description: String =
+            "Плавно включить свечение изображения на кадре $endFramePosition"
+    }
 }
 
 data class AssistantValidationResult(
@@ -108,6 +124,7 @@ object AssistantChangeSetValidator {
         }
         val cameraKeys = mutableSetOf<Pair<String, Int>>()
         val frameCountCommands = mutableSetOf<String>()
+        val glowAnimations = mutableSetOf<String>()
 
         changeSet.commands.forEachIndexed { index, command ->
             val prefix = "Команда ${index + 1}: "
@@ -145,6 +162,38 @@ object AssistantChangeSetValidator {
                         errors += prefix + "длительность этой сцены уже задана в пакете"
                     }
                     effectiveFrameCounts[command.sceneId] = maxOf(currentCount, command.frameCount)
+                }
+                is AssistantCommand.AnimateImageGlow -> {
+                    val imageSceneId = snapshot.imageSceneIds[command.imageId]
+                    if (imageSceneId == null) {
+                        errors += prefix + "изображение не принадлежит выбранному проекту"
+                    } else if (imageSceneId != command.sceneId) {
+                        errors += prefix + "изображение находится в другой сцене"
+                    }
+                    if (command.imageId !in snapshot.imageIdsWithMasks) {
+                        errors += prefix + "для свечения изображения сначала нужна маска"
+                    }
+                    if (command.startFramePosition != snapshot.imageFramePositions[command.imageId]) {
+                        errors += prefix + "начальный кадр не совпадает с кадром изображения"
+                    }
+                    val availableFrames = effectiveFrameCounts[command.sceneId] ?: 0
+                    if (command.startFramePosition < 0 ||
+                        command.endFramePosition !in 1 until availableFrames ||
+                        command.endFramePosition <= command.startFramePosition) {
+                        errors += prefix + "неверный диапазон кадров свечения"
+                    }
+                    if (!command.targetIntensity.isFinite() || command.targetIntensity !in 0f..1f) {
+                        errors += prefix + "интенсивность свечения должна быть от 0 до 1"
+                    }
+                    if (command.glowColor !in 0L..0xFFFFFFFFL) {
+                        errors += prefix + "неверный цвет свечения"
+                    }
+                    if (!command.glowRadius.isFinite() || command.glowRadius !in 0.02f..0.18f) {
+                        errors += prefix + "радиус свечения должен быть от 0.02 до 0.18"
+                    }
+                    if (!glowAnimations.add(command.imageId)) {
+                        errors += prefix + "для этого изображения уже задана анимация свечения"
+                    }
                 }
                 is AssistantCommand.SetCameraKeyframe -> {
                     if (command.sceneId !in snapshot.sceneIds && command.sceneId !in createdSceneIds) {
@@ -189,6 +238,15 @@ data class AssistantLayerSummary(
     val visible: Boolean
 )
 
+data class AssistantImageSummary(
+    val id: String,
+    val displayName: String,
+    val layerName: String,
+    val sceneId: String,
+    val framePosition: Int,
+    val hasGlowMask: Boolean
+)
+
 /**
  * Shareable, metadata-only project description. Artwork files and local paths
  * are intentionally excluded from the assistant context.
@@ -205,7 +263,8 @@ data class AssistantProjectContext(
     val frameRate: Int,
     val maxFramePosition: Int,
     val scenes: List<AssistantSceneSummary>,
-    val layers: List<AssistantLayerSummary>
+    val layers: List<AssistantLayerSummary>,
+    val images: List<AssistantImageSummary> = emptyList()
 )
 
 
