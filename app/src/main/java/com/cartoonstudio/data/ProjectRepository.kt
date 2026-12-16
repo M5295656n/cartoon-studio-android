@@ -141,6 +141,7 @@ class ProjectRepository(context: Context) {
                         put("glow_color", part.glowColor)
                         put("glow_intensity", part.glowIntensity)
                         put("glow_radius", part.glowRadius)
+                        put("glow_mask", part.glowMask)
                         put("created_at", now)
                     })
                     db.insertOrThrow("image_keyframes", null, ContentValues().apply {
@@ -175,6 +176,7 @@ class ProjectRepository(context: Context) {
                         put("glow_color", part.glowColor)
                         put("glow_intensity", part.glowIntensity)
                         put("glow_radius", part.glowRadius)
+                        put("glow_mask", part.glowMask)
                         put("created_at", now)
                     })
                 }
@@ -743,6 +745,7 @@ class ProjectRepository(context: Context) {
                 put("glow_color", source.glowColor)
                 put("glow_intensity", source.glowIntensity)
                 put("glow_radius", source.glowRadius)
+                put("glow_mask", source.glowMask)
                 put("created_at", System.currentTimeMillis())
             })
             db.insertOrThrow("image_keyframes", null, keyframeValues(objectId, frameId, source))
@@ -911,6 +914,7 @@ class ProjectRepository(context: Context) {
             put("glow_color", image.glowColor)
             put("glow_intensity", image.glowIntensity)
             put("glow_radius", image.glowRadius)
+            put("glow_mask", image.glowMask)
         }
         val db = database.writableDatabase
         val updated = if (image.animationObjectId != null) {
@@ -963,7 +967,8 @@ class ProjectRepository(context: Context) {
                 glowEnabled = c.getInt(c.getColumnIndexOrThrow("glow_enabled")) == 1,
                 glowColor = c.getLong(c.getColumnIndexOrThrow("glow_color")),
                 glowIntensity = c.getFloat(c.getColumnIndexOrThrow("glow_intensity")),
-                glowRadius = c.getFloat(c.getColumnIndexOrThrow("glow_radius"))
+                glowRadius = c.getFloat(c.getColumnIndexOrThrow("glow_radius")),
+                glowMask = c.getString(c.getColumnIndexOrThrow("glow_mask"))
             )
         }
 
@@ -1023,7 +1028,8 @@ class ProjectRepository(context: Context) {
                     glowEnabled = objectCursor.getInt(objectCursor.getColumnIndexOrThrow("glow_enabled")) == 1,
                     glowColor = objectCursor.getLong(objectCursor.getColumnIndexOrThrow("glow_color")),
                     glowIntensity = transform.glowIntensity,
-                    glowRadius = objectCursor.getFloat(objectCursor.getColumnIndexOrThrow("glow_radius"))
+                    glowRadius = objectCursor.getFloat(objectCursor.getColumnIndexOrThrow("glow_radius")),
+                    glowMask = objectCursor.getString(objectCursor.getColumnIndexOrThrow("glow_mask"))
                 )
             }
         }

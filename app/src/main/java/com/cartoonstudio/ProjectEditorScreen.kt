@@ -79,7 +79,24 @@ private fun decodeProjectImage(path: String): android.graphics.Bitmap? {
     })
 }
 
-private fun createGlowPreview(path: String, color: Long, radiusFraction: Float): Bitmap? {
+private fun parseGlowMask(encoded: String): List<Pair<Float, List<NormalizedPoint>>> =
+    encoded.split("|").mapNotNull { stroke ->
+        val parts = stroke.split("@", limit = 2)
+        if (parts.size != 2) return@mapNotNull null
+        val brush = parts[0].toFloatOrNull()?.coerceIn(0.01f, 0.25f) ?: return@mapNotNull null
+        val points = parts[1].split(";").mapNotNull { pair ->
+            val xy = pair.split(",")
+            if (xy.size != 2) null else {
+                val x = xy[0].toFloatOrNull()
+                val y = xy[1].toFloatOrNull()
+                if (x == null || y == null || !x.isFinite() || !y.isFinite()) null
+                else NormalizedPoint(x.coerceIn(0f, 1f), y.coerceIn(0f, 1f))
+            }
+        }
+        if (points.size < 2) null else brush to points
+    }
+
+private fun createGlowPreview(path: String, color: Long, radiusFraction: Float, glowMask: String): Bitmap? {
     var source: Bitmap? = null
     var output: Bitmap? = null
     return try {
@@ -96,7 +113,28 @@ private fun createGlowPreview(path: String, color: Long, radiusFraction: Float):
             maskFilter = BlurMaskFilter(radius, BlurMaskFilter.Blur.NORMAL)
             colorFilter = PorterDuffColorFilter(color.toInt(), PorterDuff.Mode.SRC_IN)
         }
-        canvas.drawBitmap(source, padding.toFloat(), padding.toFloat(), paint)
+        if (glowMask.isBlank()) {
+            canvas.drawBitmap(source, padding.toFloat(), padding.toFloat(), paint)
+        } else {
+            parseGlowMask(glowMask).forEach { (brushFraction, points) ->
+                val maskPath = android.graphics.Path()
+                points.forEachIndexed { index, point ->
+                    val x = padding + point.x * source.width
+                    val y = padding + point.y * source.height
+                    if (index == 0) maskPath.moveTo(x, y) else maskPath.lineTo(x, y)
+                }
+                val maskPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    this.color = android.graphics.Color.WHITE
+                    style = Paint.Style.STROKE
+                    strokeCap = Paint.Cap.ROUND
+                    strokeJoin = Paint.Join.ROUND
+                    strokeWidth = (minOf(source.width, source.height) * brushFraction).coerceAtLeast(2f)
+                    maskFilter = BlurMaskFilter(radius, BlurMaskFilter.Blur.NORMAL)
+                    colorFilter = PorterDuffColorFilter(color.toInt(), PorterDuff.Mode.SRC_IN)
+                }
+                canvas.drawPath(maskPath, maskPaint)
+            }
+        }
         output
     } catch (_: OutOfMemoryError) {
         output?.takeUnless { it.isRecycled }?.recycle()
@@ -110,7 +148,7 @@ private fun createGlowPreview(path: String, color: Long, radiusFraction: Float):
 }
 
 private fun glowCacheKey(image: ProjectImage): String =
-    image.id + "|" + image.filePath + "|" + image.glowColor + "|" + image.glowRadius
+    image.id + "|" + image.filePath + "|" + image.glowColor + "|" + image.glowRadius + "|" + image.glowMask
 
 private val EditorBackground = Color(0xFF10131B)
 private val EditorPanel = Color(0xFF1B2130)
@@ -166,6 +204,9 @@ fun ProjectEditorScreen(project: StudioProject, repository: ProjectRepository, o
     var keyframeNotice by remember { mutableStateOf<String?>(null) }
     var decodedImages by remember { mutableStateOf<Map<String, ImageBitmap>>(emptyMap()) }
     var glowPreviews by remember { mutableStateOf<Map<String, ImageBitmap>>(emptyMap()) }
+    var glowMaskMode by remember { mutableStateOf(false) }
+    var glowMaskDraft by remember { mutableStateOf<List<NormalizedPoint>>(emptyList()) }
+    var glowMaskBrush by remember { mutableFloatStateOf(0.06f) }
     val context = LocalContext.current
     var frameIndex by remember { mutableIntStateOf(0) }
     var playbackPosition by remember { mutableFloatStateOf(0f) }
@@ -299,7 +340,7 @@ fun ProjectEditorScreen(project: StudioProject, repository: ProjectRepository, o
             buildMap {
                 glowTargets.forEach { image ->
                     try {
-                        val preview = createGlowPreview(image.filePath, image.glowColor, image.glowRadius)
+                        val preview = createGlowPreview(image.filePath, image.glowColor, image.glowRadius, image.glowMask)
                         if (preview != null) put(glowCacheKey(image), preview.asImageBitmap())
                     } catch (_: OutOfMemoryError) {
                         // Keep the original image editable even if the device cannot
@@ -389,6 +430,21 @@ fun ProjectEditorScreen(project: StudioProject, repository: ProjectRepository, o
             image.copy(rotation = 0f),
             NormalizedPoint(localX / width, localY / height)
         )
+    }
+
+    fun maskLocalPoint(image: ProjectImage, point: Offset): NormalizedPoint? {
+        if (image.rigAttachment != null || canvasSize.width <= 0 || canvasSize.height <= 0) return null
+        val centerX = (image.x + image.width / 2f) * canvasSize.width
+        val centerY = (image.y + image.height / 2f) * canvasSize.height
+        val dx = point.x - centerX
+        val dy = point.y - centerY
+        val radians = Math.toRadians(-image.rotation.toDouble())
+        val localX = centerX + dx * kotlin.math.cos(radians).toFloat() - dy * kotlin.math.sin(radians).toFloat()
+        val localY = centerY + dx * kotlin.math.sin(radians).toFloat() + dy * kotlin.math.cos(radians).toFloat()
+        val x = (localX / canvasSize.width - image.x) / image.width
+        val y = (localY / canvasSize.height - image.y) / image.height
+        if (x !in 0f..1f || y !in 0f..1f) return null
+        return NormalizedPoint(x, y)
     }
 
     fun changeSelectedImage(transform: (ProjectImage) -> ProjectImage) {
@@ -553,9 +609,37 @@ fun ProjectEditorScreen(project: StudioProject, repository: ProjectRepository, o
                                 }
                             }
                         }
-                        .pointerInput(currentFrame?.id, selectedLayerId, brushColor, canvasSize, isPlaying, objectMode, layers, rigJoints) {
+                        .pointerInput(currentFrame?.id, selectedLayerId, brushColor, canvasSize, isPlaying, objectMode, glowMaskMode, selectedImageId, glowMaskBrush, layers, rigJoints) {
                             if (!isPlaying) {
-                                if (objectMode) {
+                                if (glowMaskMode && objectMode) {
+                                    val maskTarget = selectedImage
+                                    if (maskTarget != null && maskTarget.rigAttachment == null) {
+                                        detectDragGestures(
+                                            onDragStart = { start ->
+                                                glowMaskDraft = listOfNotNull(maskLocalPoint(maskTarget, start))
+                                            },
+                                            onDrag = { change, _ ->
+                                                maskLocalPoint(maskTarget, change.position)?.let { glowMaskDraft = glowMaskDraft + it }
+                                                change.consume()
+                                            },
+                                            onDragEnd = {
+                                                if (glowMaskDraft.size > 1) {
+                                                    val stroke = glowMaskBrush.toString() + "@" +
+                                                        glowMaskDraft.joinToString(";") { it.x.toString() + "," + it.y.toString() }
+                                                    val updated = maskTarget.copy(
+                                                        glowMask = listOf(maskTarget.glowMask, stroke).filter { it.isNotBlank() }.joinToString("|")
+                                                    )
+                                                    imagePreviews = imagePreviews.mapValues { (_, images) ->
+                                                        images.map { if (it.id == updated.id) updated else it }
+                                                    }
+                                                    persistGlow(updated)
+                                                }
+                                                glowMaskDraft = emptyList()
+                                            },
+                                            onDragCancel = { glowMaskDraft = emptyList() }
+                                        )
+                                    }
+                                } else if (objectMode) {
                                     var activeImageId: String? = null
                                     var moved = false
                                     detectDragGestures(
@@ -671,6 +755,28 @@ fun ProjectEditorScreen(project: StudioProject, repository: ProjectRepository, o
                                     dstSize = IntSize(width.toInt().coerceAtLeast(1), height.toInt().coerceAtLeast(1)),
                                     alpha = image.opacity.coerceIn(0f, 1f)
                                 )
+                                if (image.id == selectedImageId && objectMode && glowMaskMode) {
+                                    parseGlowMask(image.glowMask).forEach { (brushFraction, points) ->
+                                        val maskPath = Path()
+                                        points.forEachIndexed { index, point ->
+                                            val px = left + point.x * width
+                                            val py = top + point.y * height
+                                            if (index == 0) maskPath.moveTo(px, py) else maskPath.lineTo(px, py)
+                                        }
+                                        drawPath(maskPath, Color(0xFFFF4081).copy(alpha = 0.72f),
+                                            style = Stroke(width = (minOf(width, height) * brushFraction).coerceAtLeast(2f), cap = StrokeCap.Round))
+                                    }
+                                    if (glowMaskDraft.size > 1) {
+                                        val draftPath = Path()
+                                        glowMaskDraft.forEachIndexed { index, point ->
+                                            val px = left + point.x * width
+                                            val py = top + point.y * height
+                                            if (index == 0) draftPath.moveTo(px, py) else draftPath.lineTo(px, py)
+                                        }
+                                        drawPath(draftPath, Color(0xFFFF4081),
+                                            style = Stroke(width = (minOf(width, height) * glowMaskBrush).coerceAtLeast(2f), cap = StrokeCap.Round))
+                                    }
+                                }
                                 if (image.id == selectedImageId && objectMode) {
                                     drawRect(
                                         color = Color(0xFF6D5AE6),
@@ -818,6 +924,36 @@ fun ProjectEditorScreen(project: StudioProject, repository: ProjectRepository, o
                         }
                     }
                     if (selectedImage.glowEnabled) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text("Область свечения", color = Color.LightGray, fontSize = 11.sp, modifier = Modifier.weight(1f))
+                            TextButton(onClick = {
+                                if (selectedImage.rigAttachment != null) {
+                                    error = "Маска для частей, привязанных к скелету, пока недоступна"
+                                } else {
+                                    objectMode = true
+                                    glowMaskMode = !glowMaskMode
+                                    glowMaskDraft = emptyList()
+                                }
+                            }) { Text(if (glowMaskMode) "Готово" else "Рисовать маску") }
+                            TextButton(onClick = {
+                                changeSelectedGlow({ it.copy(glowMask = "") }, persist = true)
+                                glowMaskDraft = emptyList()
+                            }, enabled = selectedImage.glowMask.isNotBlank()) { Text("Очистить") }
+                        }
+                        if (glowMaskMode) {
+                            Text("Проведи пальцем по окну или другому участку, который должен светиться. Розовый контур — маска.",
+                                color = Color(0xFFFFB4D2), fontSize = 10.sp)
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text("Кисть", color = Color.LightGray, fontSize = 11.sp)
+                                Slider(
+                                    modifier = Modifier.weight(1f).padding(horizontal = 8.dp),
+                                    value = glowMaskBrush,
+                                    valueRange = 0.02f..0.18f,
+                                    onValueChange = { glowMaskBrush = it }
+                                )
+                                Text((glowMaskBrush * 100).toInt().toString() + "%", color = Color.White, fontSize = 11.sp)
+                            }
+                        }
                         Text("Цвет", color = Color.LightGray, fontSize = 11.sp)
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                             listOf(0xFFFFC857L, 0xFFFFFFFFL, 0xFF80DEEA, 0xFFFF80AB, 0xFF90CAF9, 0xFFFF7043L).forEach { color ->
