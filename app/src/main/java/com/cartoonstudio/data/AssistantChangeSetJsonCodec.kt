@@ -21,6 +21,8 @@ object AssistantChangeSetJsonCodec {
                     """{"type":"create_scene","sceneId":${quote(command.sceneId)},"name":${quote(command.name)},"position":${command.position}}"""
                 is AssistantCommand.SetLayerVisibility ->
                     """{"type":"set_layer_visibility","layerId":${quote(command.layerId)},"visible":${command.visible}}"""
+                is AssistantCommand.EnsureSceneFrameCount ->
+                    """{"type":"ensure_scene_frame_count","sceneId":${quote(command.sceneId)},"frameCount":${command.frameCount}}"""
                 is AssistantCommand.SetCameraKeyframe ->
                     """{"type":"set_camera_keyframe","sceneId":${quote(command.sceneId)},"framePosition":${command.framePosition},"centerX":${command.centerX},"centerY":${command.centerY},"zoom":${command.zoom},"rotation":${command.rotation}}"""
             }
@@ -92,6 +94,13 @@ object AssistantChangeSetJsonCodec {
                 AssistantCommand.SetLayerVisibility(
                     layerId = obj.string("layerId", 128),
                     visible = obj.boolean("visible")
+                )
+            }
+            "ensure_scene_frame_count" -> {
+                obj.requireKeys(setOf("type", "sceneId", "frameCount"))
+                AssistantCommand.EnsureSceneFrameCount(
+                    sceneId = obj.string("sceneId", 128),
+                    frameCount = obj.int("frameCount")
                 )
             }
             "set_camera_keyframe" -> {
