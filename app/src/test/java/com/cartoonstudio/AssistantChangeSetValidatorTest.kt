@@ -151,7 +151,7 @@ class AssistantChangeSetValidatorTest {
         val result = AssistantChangeSetValidator.validate(changeSet, snapshot)
         assertFalse(result.isValid)
         assertTrue(result.errors.any { it.contains("изображение") })
-        assertTrue(result.errors.any { it.contains("маску") })
+        assertTrue(result.errors.any { it.contains("маска") })
         assertTrue(result.errors.any { it.contains("диапазон кадров") })
         assertTrue(result.errors.any { it.contains("интенсивность") })
         assertTrue(result.errors.any { it.contains("цвет") })
