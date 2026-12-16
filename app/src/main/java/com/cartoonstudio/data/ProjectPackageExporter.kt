@@ -29,14 +29,16 @@ class ProjectPackageExporter(context: Context) {
         val db = database.readableDatabase
         val project = readSingleProject(db, projectId)
         val assetFiles = collectAssetFiles(db, projectId)
-        val assetRecords = assetFiles.map { (originalPath, file) ->
+        val uniqueAssets = linkedMapOf<String, AssetRecord>()
+        val assetByOriginalPath = assetFiles.mapValues { (_, file) ->
             val digest = sha256(file)
-            val extension = file.extension.lowercase(Locale.ROOT)
-                .filter { it.isLetterOrDigit() }.take(8).ifBlank { "bin" }
-            val id = digest
-            AssetRecord(originalPath, file, id, "assets/$id.$extension", digest, file.length())
+            uniqueAssets.getOrPut(digest) {
+                val extension = file.extension.lowercase(Locale.ROOT)
+                    .filter { it.isLetterOrDigit() }.take(8).ifBlank { "bin" }
+                AssetRecord(digest, file, digest, "assets/$digest.$extension", digest, file.length())
+            }
         }
-        val assetByOriginalPath = assetRecords.associateBy { it.originalPath }
+        val assetRecords = uniqueAssets.values.toList()
 
         val animatedIds = readIds(db, "animated_objects", "project_id", projectId)
         val tables = linkedMapOf<String, JSONArray>()
@@ -161,7 +163,7 @@ class ProjectPackageExporter(context: Context) {
             val value: Any = when (cursor.getType(index)) {
                 Cursor.FIELD_TYPE_INTEGER -> cursor.getLong(index)
                 Cursor.FIELD_TYPE_FLOAT -> cursor.getDouble(index)
-                Cursor.FIELD_TYPE_BLOB -> Base64.encodeToString(cursor.getBlob(index), Base64.NO_WRAP)
+                Cursor.FIELD_TYPE_BLOB -> JSONObject().put("__blobBase64", Base64.encodeToString(cursor.getBlob(index), Base64.NO_WRAP))
                 else -> {
                     val text = cursor.getString(index)
                     if (name == "file_path") {
@@ -195,7 +197,6 @@ class ProjectPackageExporter(context: Context) {
     }
 
     private data class AssetRecord(
-        val originalPath: String,
         val file: File,
         val id: String,
         val packagePath: String,
