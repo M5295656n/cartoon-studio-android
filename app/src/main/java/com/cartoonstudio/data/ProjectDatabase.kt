@@ -114,6 +114,10 @@ internal class ProjectDatabase(context: Context) :
                 rotation REAL NOT NULL DEFAULT 0,
                 opacity REAL NOT NULL DEFAULT 1,
                 display_name TEXT NOT NULL DEFAULT '',
+                glow_enabled INTEGER NOT NULL DEFAULT 0,
+                glow_color INTEGER NOT NULL DEFAULT 4290545751,
+                glow_intensity REAL NOT NULL DEFAULT 0.8,
+                glow_radius REAL NOT NULL DEFAULT 0.08,
                 created_at INTEGER NOT NULL,
                 FOREIGN KEY(project_id) REFERENCES projects(id) ON DELETE CASCADE,
                 FOREIGN KEY(layer_id) REFERENCES project_layers(id) ON DELETE CASCADE,
@@ -132,6 +136,10 @@ internal class ProjectDatabase(context: Context) :
                 layer_id TEXT NOT NULL,
                 file_path TEXT NOT NULL,
                 display_name TEXT NOT NULL DEFAULT '',
+                glow_enabled INTEGER NOT NULL DEFAULT 0,
+                glow_color INTEGER NOT NULL DEFAULT 4290545751,
+                glow_intensity REAL NOT NULL DEFAULT 0.8,
+                glow_radius REAL NOT NULL DEFAULT 0.08,
                 created_at INTEGER NOT NULL,
                 FOREIGN KEY(project_id) REFERENCES projects(id) ON DELETE CASCADE,
                 FOREIGN KEY(layer_id) REFERENCES project_layers(id) ON DELETE CASCADE
@@ -149,6 +157,7 @@ internal class ProjectDatabase(context: Context) :
                 height REAL NOT NULL,
                 rotation REAL NOT NULL DEFAULT 0,
                 opacity REAL NOT NULL DEFAULT 1,
+                glow_intensity REAL NOT NULL DEFAULT 0.8,
                 created_at INTEGER NOT NULL,
                 UNIQUE(animated_object_id, frame_id),
                 FOREIGN KEY(animated_object_id) REFERENCES animated_objects(id) ON DELETE CASCADE,
@@ -273,10 +282,21 @@ internal class ProjectDatabase(context: Context) :
             db.execSQL("ALTER TABLE project_images ADD COLUMN opacity REAL NOT NULL DEFAULT 1")
             db.execSQL("ALTER TABLE image_keyframes ADD COLUMN opacity REAL NOT NULL DEFAULT 1")
         }
+        if (oldVersion < 16) {
+            db.execSQL("ALTER TABLE project_images ADD COLUMN glow_enabled INTEGER NOT NULL DEFAULT 0")
+            db.execSQL("ALTER TABLE project_images ADD COLUMN glow_color INTEGER NOT NULL DEFAULT 4290545751")
+            db.execSQL("ALTER TABLE project_images ADD COLUMN glow_intensity REAL NOT NULL DEFAULT 0.8")
+            db.execSQL("ALTER TABLE project_images ADD COLUMN glow_radius REAL NOT NULL DEFAULT 0.08")
+            db.execSQL("ALTER TABLE animated_objects ADD COLUMN glow_enabled INTEGER NOT NULL DEFAULT 0")
+            db.execSQL("ALTER TABLE animated_objects ADD COLUMN glow_color INTEGER NOT NULL DEFAULT 4290545751")
+            db.execSQL("ALTER TABLE animated_objects ADD COLUMN glow_intensity REAL NOT NULL DEFAULT 0.8")
+            db.execSQL("ALTER TABLE animated_objects ADD COLUMN glow_radius REAL NOT NULL DEFAULT 0.08")
+            db.execSQL("ALTER TABLE image_keyframes ADD COLUMN glow_intensity REAL NOT NULL DEFAULT 0.8")
+        }
     }
 
     companion object {
         private const val DATABASE_NAME = "cartoon_studio_projects.db"
-        private const val DATABASE_VERSION = 15
+        private const val DATABASE_VERSION = 16
     }
 }
