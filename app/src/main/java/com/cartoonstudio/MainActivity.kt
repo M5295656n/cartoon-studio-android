@@ -1,6 +1,15 @@
 package com.cartoonstudio
 
 import android.os.Bundle
+import android.content.Intent
+import android.os.Build
+import android.app.AlertDialog
+import android.os.Handler
+import android.os.Looper
+import java.io.File
+import java.io.FileOutputStream
+import java.io.OutputStreamWriter
+import java.io.PrintWriter
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
@@ -36,7 +45,62 @@ private enum class HomeTab { PROJECTS, CHARACTERS }
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        installCrashReportHandler()
         setContent { CartoonStudioApp() }
+        showPreviousCrashReportIfPresent()
+    }
+
+    private fun crashReportFile(): File = File(filesDir, "last_crash_report.txt")
+
+    private fun installCrashReportHandler() {
+        val previousHandler = Thread.getDefaultUncaughtExceptionHandler()
+        Thread.setDefaultUncaughtExceptionHandler { thread, throwable ->
+            try {
+                OutputStreamWriter(FileOutputStream(crashReportFile(), false), Charsets.UTF_8).use { output ->
+                    PrintWriter(output).use { writer ->
+                        writer.println("Cartoon Studio crash report")
+                        writer.println("App version: ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})")
+                        writer.println("Android: ${Build.VERSION.RELEASE} (SDK ${Build.VERSION.SDK_INT})")
+                        writer.println("Device: ${Build.MANUFACTURER} ${Build.MODEL}")
+                        writer.println("Thread: ${thread.name}")
+                        writer.println()
+                        throwable.printStackTrace(writer)
+                        writer.flush()
+                    }
+                }
+            } catch (_: Throwable) {
+                // Preserve the original crash even if writing the diagnostic report fails.
+            }
+            if (previousHandler != null) {
+                previousHandler.uncaughtException(thread, throwable)
+            } else {
+                android.os.Process.killProcess(android.os.Process.myPid())
+                System.exit(10)
+            }
+        }
+    }
+
+    private fun showPreviousCrashReportIfPresent() {
+        val report = crashReportFile()
+        if (!report.isFile || report.length() == 0L) return
+        Handler(Looper.getMainLooper()).post {
+            if (isFinishing || isDestroyed) return@post
+            AlertDialog.Builder(this)
+                .setTitle("Найден отчёт о сбое")
+                .setMessage("В прошлый раз Cartoon Studio завершилось с ошибкой. Отправь технический отчёт, чтобы определить причину вылета. В отчёте содержатся сведения о версии приложения, устройстве и стек ошибки.")
+                .setPositiveButton("Отправить отчёт") { _, _ ->
+                    val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                        type = "text/plain"
+                        putExtra(Intent.EXTRA_SUBJECT, "Сбой Cartoon Studio ${BuildConfig.VERSION_NAME}")
+                        putExtra(Intent.EXTRA_TEXT, runCatching { report.readText(Charsets.UTF_8) }
+                            .getOrElse { "Не удалось прочитать отчёт: ${it.message}" })
+                    }
+                    startActivity(Intent.createChooser(shareIntent, "Отправить отчёт"))
+                }
+                .setNegativeButton("Позже", null)
+                .show()
+        }
+    }
     }
 }
 
