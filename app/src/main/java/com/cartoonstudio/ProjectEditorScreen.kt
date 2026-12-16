@@ -279,13 +279,16 @@ fun ProjectEditorScreen(project: StudioProject, repository: ProjectRepository, o
     val glowSignature = glowTargets.joinToString(";") { glowCacheKey(it) }
     LaunchedEffect(glowSignature) {
         delay(120)
+        val requiredKeys = glowTargets.map { glowCacheKey(it) }.toSet()
+        val retained = glowPreviews.filterKeys { it in requiredKeys }
+        val missing = glowTargets.filter { glowCacheKey(it) !in retained }
         val generated = withContext(Dispatchers.IO) {
-            glowTargets.mapNotNull { image ->
+            missing.mapNotNull { image ->
                 createGlowPreview(image.filePath, image.glowColor, image.glowRadius)
                     ?.let { glowCacheKey(image) to it.asImageBitmap() }
             }.toMap()
         }
-        glowPreviews = generated
+        glowPreviews = retained + generated
     }
 
     LaunchedEffect(currentFrame?.id) { redoStrokes = emptyList() }
