@@ -218,7 +218,7 @@ fun ProjectEditorScreen(project: StudioProject, repository: ProjectRepository, o
             frames.associate { frame -> frame.id to repository.getImages(project.id, frame.id) }
         }
         keyframeFrameIds = withContext(Dispatchers.IO) { repository.getKeyframeFrameIds(project.id) }
-        objectTracks = withContext(Dispatchers.IO) { repository.getAnimatedObjectTracks(project.id) }
+        objectTracks = withContext(Dispatchers.IO) { repository.getAnimatedObjectTracks(project.id, selectedSceneId) }
         decodedImages = withContext(Dispatchers.IO) {
             imagePreviews.values.flatten().distinctBy { it.id }.mapNotNull { image ->
                 val bitmap = decodeProjectImage(image.filePath)

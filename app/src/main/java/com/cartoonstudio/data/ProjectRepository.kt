@@ -575,7 +575,7 @@ class ProjectRepository(context: Context) {
         return inserted.last().copy(position = insertAt + count)
     }
 
-    fun getAnimatedObjectTracks(projectId: String): List<AnimatedObjectTrack> {
+    fun getAnimatedObjectTracks(projectId: String, sceneId: String? = null): List<AnimatedObjectTrack> {
         val db = database.readableDatabase
         val tracks = mutableListOf<AnimatedObjectTrack>()
         db.query(
@@ -593,8 +593,9 @@ class ProjectRepository(context: Context) {
                        FROM image_keyframes k
                        INNER JOIN animation_frames f ON f.id = k.frame_id
                        WHERE k.animated_object_id = ?
+                         AND (? IS NULL OR f.scene_id = ?)
                        ORDER BY f.position ASC""".trimIndent(),
-                    arrayOf(objectId)
+                    arrayOf(objectId, sceneId, sceneId)
                 ).use { keys ->
                     while (keys.moveToNext()) keyPositions += keys.getInt(0)
                 }
