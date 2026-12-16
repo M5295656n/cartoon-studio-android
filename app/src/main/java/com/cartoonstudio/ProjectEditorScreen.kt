@@ -107,15 +107,19 @@ private fun createGlowPreview(path: String, color: Long, radiusFraction: Float, 
         BitmapFactory.decodeFile(path, bounds)
         if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
         var sampleSize = 1
-        while (bounds.outWidth / sampleSize > 1024 || bounds.outHeight / sampleSize > 1024) {
+        // Keep the optional effect preview tiny. The editor already holds the
+        // original decoded image; a second near-full-size ARGB bitmap can exhaust
+        // memory on devices with limited graphics heap.
+        while (bounds.outWidth / sampleSize > 256 || bounds.outHeight / sampleSize > 256) {
             sampleSize *= 2
         }
         source = BitmapFactory.decodeFile(path, BitmapFactory.Options().apply {
             inSampleSize = sampleSize
             inPreferredConfig = Bitmap.Config.ARGB_8888
         }) ?: return null
-        val radius = (minOf(source.width, source.height) * radiusFraction).coerceIn(2f, 40f)
-        val padding = (radius * 1.5f).toInt().coerceIn(4, 60)
+        if (source.width <= 0 || source.height <= 0) return null
+        val radius = (minOf(source.width, source.height) * radiusFraction).coerceIn(2f, 12f)
+        val padding = (radius * 1.5f).toInt().coerceIn(4, 20)
         output = Bitmap.createBitmap(
             source.width + padding * 2,
             source.height + padding * 2,
@@ -348,21 +352,30 @@ fun ProjectEditorScreen(project: StudioProject, repository: ProjectRepository, o
         .take(1)
     val glowSignature = glowTargets.joinToString(";") { glowCacheKey(it) }
     LaunchedEffect(currentFrame?.id, glowSignature) {
-        delay(120)
-        val generated = withContext(Dispatchers.IO) {
-            buildMap {
-                glowTargets.forEach { image ->
-                    try {
-                        val preview = createGlowPreview(image.filePath, image.glowColor, image.glowRadius, image.glowMask)
-                        if (preview != null) put(glowCacheKey(image), preview.asImageBitmap())
-                    } catch (_: OutOfMemoryError) {
-                        // Keep the original image editable even if the device cannot
-                        // allocate an optional glow preview.
-                    } catch (_: Exception) {
-                        // A broken source image must not crash object selection.
+        delay(180)
+        // This cache is disposable. Any failure while decoding, blurring, wrapping,
+        // or publishing the preview must leave the normal editor canvas available.
+        val generated = try {
+            withContext(Dispatchers.IO) {
+                buildMap {
+                    glowTargets.forEach { image ->
+                        try {
+                            val preview = createGlowPreview(
+                                image.filePath, image.glowColor, image.glowRadius, image.glowMask
+                            )
+                            if (preview != null) put(glowCacheKey(image), preview.asImageBitmap())
+                        } catch (_: OutOfMemoryError) {
+                            // Optional effect unavailable; keep the source object editable.
+                        } catch (_: Exception) {
+                            // Invalid image or unsupported blur; skip only this preview.
+                        }
                     }
                 }
             }
+        } catch (_: OutOfMemoryError) {
+            emptyMap()
+        } catch (_: Exception) {
+            emptyMap()
         }
         glowPreviews = generated
     }
