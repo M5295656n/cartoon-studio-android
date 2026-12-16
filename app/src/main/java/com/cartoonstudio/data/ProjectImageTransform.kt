@@ -7,20 +7,20 @@ object ProjectImageTransform {
     fun move(image: ProjectImage, deltaX: Float, deltaY: Float): ProjectImage {
         require(deltaX.isFinite() && deltaY.isFinite())
         return image.copy(
-            x = (image.x + deltaX).coerceIn(0f, 1f - image.width),
-            y = (image.y + deltaY).coerceIn(0f, 1f - image.height)
+            x = (image.x + deltaX).coerceIn(-5f, 5f),
+            y = (image.y + deltaY).coerceIn(-5f, 5f)
         )
     }
 
     fun scale(image: ProjectImage, factor: Float): ProjectImage {
         require(factor.isFinite() && factor > 0f)
-        val width = (image.width * factor).coerceIn(0.02f, 1f)
-        val height = (image.height * factor).coerceIn(0.02f, 1f)
+        val width = (image.width * factor).coerceIn(0.02f, 5f)
+        val height = (image.height * factor).coerceIn(0.02f, 5f)
         val centerX = image.x + image.width / 2f
         val centerY = image.y + image.height / 2f
         return image.copy(
-            x = (centerX - width / 2f).coerceIn(0f, 1f - width),
-            y = (centerY - height / 2f).coerceIn(0f, 1f - height),
+            x = centerX - width / 2f,
+            y = centerY - height / 2f,
             width = width,
             height = height
         )
