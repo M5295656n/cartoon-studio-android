@@ -12,14 +12,14 @@ class ProjectImageTransformTest {
     )
 
     @Test
-    fun moveKeepsImageInsideCanvas() {
+    fun moveAllowsImageToExtendBeyondCanvas() {
         val moved = ProjectImageTransform.move(image(), 0.4f, -0.4f)
-        assertEquals(0.5f, moved.x, 0.0001f)
-        assertEquals(0f, moved.y, 0.0001f)
+        assertEquals(0.65f, moved.x, 0.0001f)
+        assertEquals(-0.15f, moved.y, 0.0001f)
     }
 
     @Test
-    fun scaleKeepsCenterAndCanvasBounds() {
+    fun scaleKeepsCenterAndAspectWhileAllowingImageLargerThanCanvas() {
         val original = image()
         val scaled = ProjectImageTransform.scale(original, 1.5f)
         assertEquals(0.75f, scaled.width, 0.0001f)
@@ -27,8 +27,11 @@ class ProjectImageTransformTest {
         assertEquals(0.5f, scaled.x + scaled.width / 2f, 0.0001f)
         assertEquals(0.5f, scaled.y + scaled.height / 2f, 0.0001f)
         val maximum = ProjectImageTransform.scale(original, 5f)
-        assertEquals(1f, maximum.width, 0.0001f)
-        assertEquals(0f, maximum.x, 0.0001f)
+        assertEquals(2.5f, maximum.width, 0.0001f)
+        assertEquals(2.5f, maximum.height, 0.0001f)
+        assertEquals(-0.75f, maximum.x, 0.0001f)
+        assertEquals(-0.75f, maximum.y, 0.0001f)
+        assertEquals(original.width / original.height, maximum.width / maximum.height, 0.0001f)
     }
 
     @Test
