@@ -985,7 +985,7 @@ fun ProjectEditorScreen(project: StudioProject, repository: ProjectRepository, o
                             listOf(0xFFFFC857L, 0xFFFFFFFFL, 0xFF80DEEA, 0xFFFF80AB, 0xFF90CAF9, 0xFFFF7043L).forEach { color ->
                                 Box(
                                     Modifier.size(26.dp)
-                                        .background(Color(color.toULong()), RoundedCornerShape(50))
+                                        .background(Color(color.toInt()), RoundedCornerShape(50))
                                         .border(
                                             if (selectedImage.glowColor == color) 2.dp else 1.dp,
                                             if (selectedImage.glowColor == color) Color.White else Color.Gray,
