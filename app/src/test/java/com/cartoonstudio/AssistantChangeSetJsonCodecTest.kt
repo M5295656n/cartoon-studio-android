@@ -13,6 +13,7 @@ class AssistantChangeSetJsonCodecTest {
         expectedRevision = 42L,
         commands = listOf(
             AssistantCommand.CreateScene("scene-new", "Ночная улица", 1),
+            AssistantCommand.EnsureSceneFrameCount("scene-new", 121),
             AssistantCommand.SetLayerVisibility("layer-1", false),
             AssistantCommand.SetCameraKeyframe("scene-1", 120, 0.45f, 0.6f, 2.25f, -4f)
         )
