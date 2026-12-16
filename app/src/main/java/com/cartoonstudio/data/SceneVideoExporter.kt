@@ -95,7 +95,7 @@ class SceneVideoExporter(private val context: Context) {
                         }
                         outputIndex >= 0 -> {
                             val outputBuffer = encoder.getOutputBuffer(outputIndex)
-                            if (info.size > 0 && outputBuffer != null) {
+                            if (info.size > 0 && outputBuffer != null && info.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG == 0) {
                                 check(muxerStarted) { "Кодек выдал данные до готовности MP4-контейнера" }
                                 outputBuffer.position(info.offset)
                                 outputBuffer.limit(info.offset + info.size)
@@ -225,7 +225,7 @@ class SceneVideoExporter(private val context: Context) {
                 canvas.save()
                 canvas.rotate(image.rotation, cx, cy)
                 if (image.glowEnabled && image.glowIntensity > 0f) {
-                    val sourceShortSide = min(source.width * image.width, source.height * image.height)
+                    val sourceShortSide = min(source.width, source.height).toFloat()
                     val blurRadius = (sourceShortSide * image.glowRadius).coerceIn(1f, 96f)
                     val offset = IntArray(2)
                     val alphaMask = source.extractAlpha(
