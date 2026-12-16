@@ -17,6 +17,7 @@ internal class ProjectDatabase(context: Context) :
         createCharacterLibraryTable(db)
         createEditorTables(db)
         createAnimationTables(db)
+        addSceneReferenceColumn(db)
         addFrameReferenceColumn(db)
         createProjectImagesTable(db)
         createAnimatedObjectTables(db)
@@ -79,13 +80,16 @@ internal class ProjectDatabase(context: Context) :
                 project_id TEXT NOT NULL,
                 name TEXT NOT NULL,
                 position INTEGER NOT NULL,
-                scene_id TEXT NOT NULL,
                 created_at INTEGER NOT NULL,
-                FOREIGN KEY(project_id) REFERENCES projects(id) ON DELETE CASCADE,
-                FOREIGN KEY(scene_id) REFERENCES project_scenes(id) ON DELETE CASCADE
+                FOREIGN KEY(project_id) REFERENCES projects(id) ON DELETE CASCADE
             )""".trimIndent()
         )
-        db.execSQL("CREATE INDEX index_frames_project_position ON animation_frames(project_id, scene_id, position)")
+        db.execSQL("CREATE INDEX index_frames_project_position ON animation_frames(project_id, position)")
+    }
+
+    private fun addSceneReferenceColumn(db: SQLiteDatabase) {
+        db.execSQL("ALTER TABLE animation_frames ADD COLUMN scene_id TEXT REFERENCES project_scenes(id) ON DELETE CASCADE")
+        db.execSQL("CREATE INDEX index_frames_scene_position ON animation_frames(project_id, scene_id, position)")
     }
 
     private fun addFrameReferenceColumn(db: SQLiteDatabase) {
