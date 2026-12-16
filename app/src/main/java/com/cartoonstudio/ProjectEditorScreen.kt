@@ -118,7 +118,7 @@ private fun createGlowPreview(path: String, color: Long, radiusFraction: Float, 
         // Keep the optional effect preview tiny. The editor already holds the
         // original decoded image; a second near-full-size ARGB bitmap can exhaust
         // memory on devices with limited graphics heap.
-        while (bounds.outWidth / sampleSize > 256 || bounds.outHeight / sampleSize > 256) {
+        while (bounds.outWidth / sampleSize > 512 || bounds.outHeight / sampleSize > 512) {
             sampleSize *= 2
         }
         source = BitmapFactory.decodeFile(path, BitmapFactory.Options().apply {
@@ -126,22 +126,17 @@ private fun createGlowPreview(path: String, color: Long, radiusFraction: Float, 
             inPreferredConfig = Bitmap.Config.ARGB_8888
         }) ?: return null
         if (source.width <= 0 || source.height <= 0) return null
-        val radius = (minOf(source.width, source.height) * radiusFraction).coerceIn(2f, 12f)
-        val padding = (radius * 1.5f).toInt().coerceIn(4, 20)
+        val radius = (minOf(source.width, source.height) * radiusFraction).coerceIn(3f, 48f)
+        val padding = (radius * 2.5f).toInt().coerceIn(6, 120)
+        val maskStrokes = parseGlowMask(glowMask)
+        if (maskStrokes.isEmpty()) return null
         output = Bitmap.createBitmap(
             source.width + padding * 2,
             source.height + padding * 2,
             Bitmap.Config.ARGB_8888
         )
         val canvas = AndroidCanvas(output)
-        val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply {
-            maskFilter = BlurMaskFilter(radius, BlurMaskFilter.Blur.NORMAL)
-            colorFilter = PorterDuffColorFilter(color.toInt(), PorterDuff.Mode.SRC_IN)
-        }
-        if (glowMask.isBlank()) {
-            canvas.drawBitmap(source, padding.toFloat(), padding.toFloat(), paint)
-        } else {
-            parseGlowMask(glowMask).forEach { (brushFraction, points) ->
+        maskStrokes.forEach { (brushFraction, points) ->
                 val maskPath = android.graphics.Path()
                 points.forEachIndexed { index, point ->
                     val x = padding + point.x * source.width
@@ -149,16 +144,14 @@ private fun createGlowPreview(path: String, color: Long, radiusFraction: Float, 
                     if (index == 0) maskPath.moveTo(x, y) else maskPath.lineTo(x, y)
                 }
                 val maskPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                    this.color = android.graphics.Color.WHITE
+                    this.color = color.toInt()
                     style = Paint.Style.STROKE
                     strokeCap = Paint.Cap.ROUND
                     strokeJoin = Paint.Join.ROUND
-                    strokeWidth = (minOf(source.width, source.height) * brushFraction).coerceAtLeast(2f)
+                    strokeWidth = (minOf(source.width, source.height) * brushFraction).coerceAtLeast(3f)
                     maskFilter = BlurMaskFilter(radius, BlurMaskFilter.Blur.NORMAL)
-                    colorFilter = PorterDuffColorFilter(color.toInt(), PorterDuff.Mode.SRC_IN)
                 }
                 canvas.drawPath(maskPath, maskPaint)
-            }
         }
         output
     } catch (_: OutOfMemoryError) {
@@ -644,7 +637,7 @@ fun ProjectEditorScreen(project: StudioProject, repository: ProjectRepository, o
                 RiggingScreen(project, repository) { showRigging = false }
             }
         } else {
-        Column(Modifier.fillMaxSize().padding(padding).verticalScroll(rememberScrollState()).padding(horizontal = 12.dp)) {
+        Column(Modifier.fillMaxSize().padding(padding).verticalScroll(rememberScrollState(), enabled = !glowMaskMode).padding(horizontal = 12.dp)) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Text("СЦЕНА", color = Color.LightGray, fontSize = 11.sp)
                 Box {
@@ -748,7 +741,7 @@ fun ProjectEditorScreen(project: StudioProject, repository: ProjectRepository, o
                             }
                         }
                         .pointerInput(currentFrame?.id, objectMode, canvasSize, visibleLayerIds, unlockedLayerIds, rigJoints) {
-                            if (objectMode && !isPlaying) {
+                            if (objectMode && !isPlaying && !glowMaskMode) {
                                 detectTapGestures { point ->
                                     val frameId = currentFrame?.id
                                     if (frameId != null && canvasSize.width > 0 && canvasSize.height > 0) {
@@ -905,10 +898,16 @@ fun ProjectEditorScreen(project: StudioProject, repository: ProjectRepository, o
                     layers.filter { it.visible }.sortedBy { it.position }.forEach { layer ->
                         visibleFrameImages.filter { it.layerId == layer.id }.forEach imageLoop@{ image ->
                             val bitmap = decodedImages[image.id] ?: return@imageLoop
-                            val left = image.x * size.width
-                            val top = image.y * size.height
-                            val width = image.width * size.width
-                            val height = image.height * size.height
+                            val boxLeft = image.x * size.width
+                            val boxTop = image.y * size.height
+                            val boxWidth = image.width * size.width
+                            val boxHeight = image.height * size.height
+                            // Always fit the source inside its stored frame without stretching it.
+                            val sourceAspect = bitmap.width.toFloat() / bitmap.height.toFloat()
+                            val width = minOf(boxWidth, boxHeight * sourceAspect)
+                            val height = minOf(boxHeight, boxWidth / sourceAspect)
+                            val left = boxLeft + (boxWidth - width) / 2f
+                            val top = boxTop + (boxHeight - height) / 2f
                             val center = Offset(left + width / 2f, top + height / 2f)
                             val attachmentPose = image.rigAttachment?.let {
                                 RigAttachmentTransform.evaluate(image, it, rigJoints, size.width, size.height)
