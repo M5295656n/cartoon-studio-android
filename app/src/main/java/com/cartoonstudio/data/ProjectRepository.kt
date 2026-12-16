@@ -271,7 +271,10 @@ class ProjectRepository(context: Context) {
             while (cursor.moveToNext()) {
                 images += AssistantImageSummary(
                     id = cursor.getString(0),
-                    displayName = cursor.getString(1).ifBlank { "Изображение ${images.size + 1}" },
+                    displayName = cursor.getString(1)
+                        .substringAfterLast('/')
+                        .substringAfterLast('\\')
+                        .ifBlank { "Изображение ${images.size + 1}" },
                     layerName = cursor.getString(2),
                     sceneId = cursor.getString(3),
                     framePosition = cursor.getInt(4),
