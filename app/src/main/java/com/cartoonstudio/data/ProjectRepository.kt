@@ -411,6 +411,7 @@ class ProjectRepository(context: Context) {
             val createdSceneIds = mutableListOf<String>()
             val createdFrameIds = mutableListOf<String>()
             val convertedImages = mutableListOf<ProjectImage>()
+            val previousImageGlowMasks = linkedMapOf<String, String>()
             val previousLayerVisibility = linkedMapOf<String, Boolean>()
             val previousCameraKeyframes = mutableListOf<CameraKeyframe>()
             val changedCameraKeys = mutableListOf<Pair<String, Int>>()
@@ -451,6 +452,28 @@ class ProjectRepository(context: Context) {
                             )
                             createdFrameIds += frameId
                         }
+                    }
+                    is AssistantCommand.SetImageGlowMask -> {
+                        val frameId = db.query(
+                            "animation_frames", arrayOf("id"),
+                            "project_id = ? AND scene_id = ? AND position = ?",
+                            arrayOf(changeSet.projectId, command.sceneId, command.framePosition.toString()),
+                            null, null, null
+                        ).use { cursor ->
+                            check(cursor.moveToFirst()) { "Кадр изображения для маски не найден" }
+                            cursor.getString(0)
+                        }
+                        val image = getImages(changeSet.projectId, frameId)
+                            .firstOrNull { it.id == command.imageId }
+                            ?: error("Изображение для маски больше не найдено")
+                        if (!previousImageGlowMasks.containsKey(image.id)) {
+                            previousImageGlowMasks[image.id] = image.glowMask
+                        }
+                        check(db.update(
+                            "project_images",
+                            ContentValues().apply { put("glow_mask", command.maskStrokes) },
+                            "id = ? AND project_id = ?", arrayOf(image.id, changeSet.projectId)
+                        ) == 1) { "Не удалось сохранить маску свечения" }
                     }
                     is AssistantCommand.AnimateImageGlow -> {
                         fun frameIdAt(position: Int): String = db.query(
@@ -497,7 +520,9 @@ class ProjectRepository(context: Context) {
                             "project_images", "id = ? AND project_id = ?",
                             arrayOf(image.id, changeSet.projectId)
                         ) == 1) { "Не удалось преобразовать изображение в анимируемый объект" }
-                        convertedImages += image
+                        convertedImages += image.copy(
+                            glowMask = previousImageGlowMasks[image.id] ?: image.glowMask
+                        )
                     }
                     is AssistantCommand.SetLayerVisibility -> {
                         val current = db.query(
@@ -554,6 +579,7 @@ class ProjectRepository(context: Context) {
                 createdSceneIds = createdSceneIds,
                 createdFrameIds = createdFrameIds,
                 convertedImages = convertedImages,
+                previousImageGlowMasks = previousImageGlowMasks,
                 previousLayerVisibility = previousLayerVisibility,
                 changedCameraKeys = changedCameraKeys,
                 previousCameraKeyframes = previousCameraKeyframes
@@ -572,6 +598,7 @@ class ProjectRepository(context: Context) {
             check(current.revision == token.appliedRevision) {
                 "После применения команд проект уже изменился. Отмена небезопасна."
             }
+            val convertedImageIds = token.convertedImages.map { it.id }.toSet()
             token.convertedImages.asReversed().forEach { image ->
                 db.delete("animated_objects", "id = ? AND project_id = ?", arrayOf(image.id, token.projectId))
                 db.insertOrThrow("project_images", null, ContentValues().apply {
@@ -585,6 +612,15 @@ class ProjectRepository(context: Context) {
                     put("glow_radius", image.glowRadius); put("glow_mask", image.glowMask)
                     put("created_at", System.currentTimeMillis())
                 })
+            }
+            token.previousImageGlowMasks.forEach { (imageId, mask) ->
+                if (imageId !in convertedImageIds) {
+                    check(db.update(
+                        "project_images",
+                        ContentValues().apply { put("glow_mask", mask) },
+                        "id = ? AND project_id = ?", arrayOf(imageId, token.projectId)
+                    ) == 1) { "Изображение для отмены маски больше не найдено" }
+                }
             }
             token.createdFrameIds.asReversed().forEach { frameId ->
                 db.delete("animation_frames", "id = ? AND project_id = ?", arrayOf(frameId, token.projectId))
