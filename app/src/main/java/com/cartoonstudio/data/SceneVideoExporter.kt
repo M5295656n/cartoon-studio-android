@@ -64,33 +64,34 @@ class SceneVideoExporter(private val context: Context) {
                     info.getCapabilitiesForType(MediaFormat.MIMETYPE_VIDEO_AVC).colorFormats
                         .contains(MediaCodecInfo.CodecCapabilities.COLOR_FormatYUV420SemiPlanar)
             } ?: error("На устройстве не найден совместимый MP4-кодек")
-            codec = MediaCodec.createByCodecName(codecInfo.name)
+            val encoder = MediaCodec.createByCodecName(codecInfo.name)
+            codec = encoder
             val format = MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_AVC, width, height).apply {
                 setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatYUV420SemiPlanar)
                 setInteger(MediaFormat.KEY_BIT_RATE, 6_000_000)
                 setInteger(MediaFormat.KEY_FRAME_RATE, fps)
                 setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 2)
             }
-            codec.configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
-            codec.start()
+            encoder.configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
+            encoder.start()
 
             fun drain(endOfStream: Boolean): Boolean {
                 val info = MediaCodec.BufferInfo()
                 var sawEos = false
                 var idleCount = 0
                 while (idleCount < if (endOfStream) 100 else 4) {
-                    val outputIndex = codec!!.dequeueOutputBuffer(info, if (endOfStream) 10_000 else 0)
+                    val outputIndex = encoder.dequeueOutputBuffer(info, if (endOfStream) 10_000 else 0)
                     when {
                         outputIndex == MediaCodec.INFO_TRY_AGAIN_LATER -> idleCount++
                         outputIndex == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> {
                             check(!muxerStarted) { "Формат кодека изменился повторно" }
-                            trackIndex = muxer!!.addTrack(codec.outputFormat)
+                            trackIndex = muxer!!.addTrack(encoder.outputFormat)
                             muxer.start()
                             muxerStarted = true
                             idleCount = 0
                         }
                         outputIndex >= 0 -> {
-                            val outputBuffer = codec.getOutputBuffer(outputIndex)
+                            val outputBuffer = encoder.getOutputBuffer(outputIndex)
                             if (info.size > 0 && outputBuffer != null) {
                                 check(muxerStarted) { "Кодек выдал данные до готовности MP4-контейнера" }
                                 outputBuffer.position(info.offset)
@@ -98,7 +99,7 @@ class SceneVideoExporter(private val context: Context) {
                                 muxer!!.writeSampleData(trackIndex, outputBuffer, info)
                             }
                             if (info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0) sawEos = true
-                            codec.releaseOutputBuffer(outputIndex, false)
+                            encoder.releaseOutputBuffer(outputIndex, false)
                             idleCount = 0
                         }
                     }
@@ -111,17 +112,17 @@ class SceneVideoExporter(private val context: Context) {
                 val bitmap = renderFrame(repository, project, frame, layers, cameraKeys, width, height)
                 try {
                     val yuv = argbToNv12(bitmap)
-                    var inputIndex = codec.dequeueInputBuffer(10_000)
+                    var inputIndex = encoder.dequeueInputBuffer(10_000)
                     while (inputIndex < 0) {
                         drain(false)
                         inputIndex = codec.dequeueInputBuffer(10_000)
                     }
-                    val input = codec.getInputBuffer(inputIndex) ?: error("Не удалось получить входной буфер кодека")
+                    val input = encoder.getInputBuffer(inputIndex) ?: error("Не удалось получить входной буфер кодека")
                     input.clear()
                     check(yuv.size <= input.remaining()) { "Буфер кодека слишком мал для кадра" }
                     input.put(yuv)
                     val pts = index.toLong() * 1_000_000L / fps
-                    codec.queueInputBuffer(inputIndex, 0, yuv.size, pts, 0)
+                    encoder.queueInputBuffer(inputIndex, 0, yuv.size, pts, 0)
                     drain(false)
                 } finally {
                     bitmap.recycle()
