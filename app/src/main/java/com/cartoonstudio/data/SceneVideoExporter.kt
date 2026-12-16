@@ -54,6 +54,7 @@ class SceneVideoExporter(private val context: Context) {
         var muxerStarted = false
         var trackIndex = -1
         var outputEos = false
+        var completed = false
         try {
             pfd = context.contentResolver.openFileDescriptor(outputUri, "w")
                 ?: error("Не удалось открыть файл для записи")
@@ -133,6 +134,7 @@ class SceneVideoExporter(private val context: Context) {
                 MediaCodec.BUFFER_FLAG_END_OF_STREAM)
             outputEos = drain(true)
             check(outputEos && muxerStarted) { "Кодек не завершил MP4-файл" }
+            completed = true
             return outputUri
         } catch (failure: Exception) {
             context.contentResolver.delete(outputUri, null, null)
@@ -143,6 +145,10 @@ class SceneVideoExporter(private val context: Context) {
             try { if (muxerStarted) muxer?.stop() } catch (_: Exception) { }
             try { muxer?.release() } catch (_: Exception) { }
             try { pfd?.close() } catch (_: Exception) { }
+            if (completed) {
+                val published = ContentValues().apply { put(MediaStore.Video.Media.IS_PENDING, 0) }
+                context.contentResolver.update(outputUri, published, null, null)
+            }
         }
     }
 
@@ -203,7 +209,7 @@ class SceneVideoExporter(private val context: Context) {
 
         val images = repository.getImages(project.id, frame.id)
             .filter { it.layerId in layerOrder }
-            .sortedWith(compareBy<ProjectImage> { layerOrder[it.layerId] }.thenBy { it.id })
+            .sortedBy { layerOrder[it.layerId] }
         val decoded = mutableMapOf<String, Bitmap>()
         try {
             images.forEach { image ->
