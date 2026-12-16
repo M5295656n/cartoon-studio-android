@@ -18,6 +18,7 @@ The first Cartoon Studio assistant workflow uses a manual, offline JSON handoff 
 - **set_layer_visibility**: changes visibility of a layer belonging to the selected project.
 - **ensure_scene_frame_count**: extends a scene with blank frames up to the requested length; it never shortens an existing scene.
 - **set_camera_keyframe**: creates or replaces a camera keyframe for a scene in the selected project.
+- **animate_image_glow**: converts a masked static image into an animated object and creates a smooth glow-intensity ramp between two frames.
 
 ## Safety guarantees
 
@@ -34,5 +35,5 @@ The first Cartoon Studio assistant workflow uses a manual, offline JSON handoff 
 
 - This is a manual file exchange, not a live ChatGPT-to-device connection.
 - Undo is available immediately after applying the batch and is held in memory; it is not a persistent undo history.
-- The supported command set is intentionally small. Timeline drawing, image placement, glow effects, rig editing and video export are not assistant commands yet.
+- The supported command set is intentionally small. Timeline drawing, image placement, rig editing and video export are not assistant commands yet. Glow animation requires a glow mask already created inside the app; the command never accepts or exports a local file path.
 - Camera and scene behavior still needs end-to-end testing in the Android app before the integration can be considered production-ready.
