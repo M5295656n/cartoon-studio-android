@@ -166,6 +166,93 @@ private fun createGlowPreview(path: String, color: Long, radiusFraction: Float, 
     }
 }
 
+
+/**
+ * Selects a connected region of similar colors around a tap.
+ * The source is reduced to at most 512px on its longest side; the resulting
+ * mask is stored as short horizontal strokes in image-normalized coordinates.
+ */
+private fun createColorSelectionMask(path: String, seed: NormalizedPoint, tolerance: Int = 44): String? {
+    var source: Bitmap? = null
+    var scaled: Bitmap? = null
+    return try {
+        source = decodeProjectImage(path) ?: return null
+        val factor = minOf(1f, 512f / maxOf(source.width, source.height).toFloat())
+        scaled = if (factor < 1f) Bitmap.createScaledBitmap(
+            source, (source.width * factor).toInt().coerceAtLeast(1),
+            (source.height * factor).toInt().coerceAtLeast(1), true
+        ) else source
+        val bitmap = scaled ?: return null
+        val width = bitmap.width
+        val height = bitmap.height
+        val total = width * height
+        val startX = (seed.x * (width - 1)).toInt().coerceIn(0, width - 1)
+        val startY = (seed.y * (height - 1)).toInt().coerceIn(0, height - 1)
+        val seedColor = bitmap.getPixel(startX, startY)
+        val sr = android.graphics.Color.red(seedColor)
+        val sg = android.graphics.Color.green(seedColor)
+        val sb = android.graphics.Color.blue(seedColor)
+        val threshold = tolerance * tolerance * 3
+        val visited = BooleanArray(total)
+        val queue = IntArray(total)
+        val selected = BooleanArray(total)
+        var head = 0
+        var tail = 0
+        val start = startY * width + startX
+        queue[tail++] = start
+        visited[start] = true
+        while (head < tail) {
+            val index = queue[head++]
+            val color = bitmap.getPixel(index % width, index / width)
+            val dr = android.graphics.Color.red(color) - sr
+            val dg = android.graphics.Color.green(color) - sg
+            val db = android.graphics.Color.blue(color) - sb
+            if (dr * dr + dg * dg + db * db > threshold) continue
+            selected[index] = true
+            val x = index % width
+            val y = index / width
+            val neighbors = intArrayOf(
+                if (x > 0) index - 1 else -1,
+                if (x + 1 < width) index + 1 else -1,
+                if (y > 0) index - width else -1,
+                if (y + 1 < height) index + width else -1
+            )
+            neighbors.forEach { next ->
+                if (next >= 0 && !visited[next]) {
+                    visited[next] = true
+                    if (tail < total) queue[tail++] = next
+                }
+            }
+        }
+        val count = selected.count { it }
+        if (count < (total * 0.001f).toInt().coerceAtLeast(4) || count > total * 0.72f) return null
+        val strokes = ArrayList<String>()
+        for (y in 0 until height) {
+            var x = 0
+            while (x < width) {
+                while (x < width && !selected[y * width + x]) x++
+                if (x >= width) break
+                val first = x
+                while (x + 1 < width && selected[y * width + x + 1]) x++
+                val last = x
+                val ny = y.toFloat() / height
+                val x1 = first.toFloat() / width
+                val x2 = (last + 1).toFloat() / width
+                strokes += "0.01@$x1,$ny;$x2,$ny"
+                x++
+            }
+        }
+        strokes.joinToString("|").takeIf { it.isNotBlank() }
+    } catch (_: OutOfMemoryError) {
+        null
+    } catch (_: Exception) {
+        null
+    } finally {
+        if (scaled !== source) scaled?.takeUnless { it.isRecycled }?.recycle()
+        source?.takeUnless { it.isRecycled }?.recycle()
+    }
+}
+
 private fun glowCacheKey(image: ProjectImage): String =
     image.id + "|" + image.filePath + "|" + image.glowColor + "|" + image.glowRadius + "|" + image.glowMask
 
@@ -228,6 +315,8 @@ fun ProjectEditorScreen(project: StudioProject, repository: ProjectRepository, o
     var glowMaskBrush by remember { mutableFloatStateOf(0.06f) }
     var glowMaskZoom by remember { mutableFloatStateOf(1f) }
     var glowMaskPan by remember { mutableStateOf(Offset.Zero) }
+    var glowAutoSelectMode by remember { mutableStateOf(false) }
+    var glowAutoSelectBusy by remember { mutableStateOf(false) }
     val context = LocalContext.current
     var frameIndex by remember { mutableIntStateOf(0) }
     var playbackPosition by remember { mutableFloatStateOf(0f) }
@@ -659,7 +748,32 @@ fun ProjectEditorScreen(project: StudioProject, repository: ProjectRepository, o
                                 if (glowMaskMode && objectMode) {
                                     val maskTarget = selectedImage
                                     if (maskTarget != null && maskTarget.rigAttachment == null) {
-                                        detectDragGestures(
+                                        if (glowAutoSelectMode) {
+                                            detectTapGestures { tap ->
+                                                val local = maskLocalPoint(maskTarget, tap) ?: return@detectTapGestures
+                                                if (!glowAutoSelectBusy) {
+                                                    glowAutoSelectBusy = true
+                                                    scope.launch {
+                                                        val selectedMask = withContext(Dispatchers.Default) {
+                                                            createColorSelectionMask(maskTarget.filePath, local)
+                                                        }
+                                                        if (selectedMask == null) {
+                                                            error = "Не удалось выделить область. Попробуй нажать на более однородный участок или используй ручную кисть."
+                                                        } else {
+                                                            val updated = maskTarget.copy(
+                                                                glowMask = listOf(maskTarget.glowMask, selectedMask)
+                                                                    .filter { it.isNotBlank() }.joinToString("|")
+                                                            )
+                                                            imagePreviews = imagePreviews.mapValues { (_, images) ->
+                                                                images.map { if (it.id == updated.id) updated else it }
+                                                            }
+                                                            persistGlow(updated)
+                                                        }
+                                                        glowAutoSelectBusy = false
+                                                    }
+                                                }
+                                            }
+                                        } else detectDragGestures(
                                             onDragStart = { start ->
                                                 glowMaskDraft = listOfNotNull(maskLocalPoint(maskTarget, start))
                                             },
@@ -988,8 +1102,17 @@ fun ProjectEditorScreen(project: StudioProject, repository: ProjectRepository, o
                             }, enabled = selectedImage.glowMask.isNotBlank()) { Text("Очистить") }
                         }
                         if (glowMaskMode) {
-                            Text("Увеличь область ползунком. Одним пальцем рисуй маску, двумя пальцами увеличивай и перемещай холст. Розовый контур — маска.",
+                            Text(if (glowAutoSelectMode) "Нажми на участок изображения — приложение выделит связанную область похожего цвета. Для сложных границ переключись на ручную кисть." else "Увеличь область ползунком. Одним пальцем рисуй маску, двумя пальцами увеличивай и перемещай холст. Розовый контур — маска.",
                                 color = Color(0xFFFFB4D2), fontSize = 10.sp)
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                TextButton(onClick = { glowAutoSelectMode = !glowAutoSelectMode; glowMaskDraft = emptyList() }) {
+                                    Text(if (glowAutoSelectMode) "Ручная кисть" else "Выделить касанием")
+                                }
+                                if (glowAutoSelectBusy) {
+                                    CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                                    Text("Выделяю…", color = Color.LightGray, fontSize = 10.sp)
+                                }
+                            }
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Text("Масштаб", color = Color.LightGray, fontSize = 11.sp)
                                 Slider(
