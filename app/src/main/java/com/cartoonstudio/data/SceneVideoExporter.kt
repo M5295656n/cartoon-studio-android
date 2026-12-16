@@ -4,6 +4,9 @@ import android.content.ContentValues
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.BlurMaskFilter
+import android.graphics.PorterDuff
+import android.graphics.PorterDuffColorFilter
 import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.Path
@@ -221,6 +224,30 @@ class SceneVideoExporter(private val context: Context) {
                 val cy = image.y + image.height / 2f
                 canvas.save()
                 canvas.rotate(image.rotation, cx, cy)
+                if (image.glowEnabled && image.glowIntensity > 0f) {
+                    val sourceShortSide = min(source.width * image.width, source.height * image.height)
+                    val blurRadius = (sourceShortSide * image.glowRadius).coerceIn(1f, 96f)
+                    val offset = IntArray(2)
+                    val alphaMask = source.extractAlpha(
+                        Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                            maskFilter = BlurMaskFilter(blurRadius, BlurMaskFilter.Blur.NORMAL)
+                        },
+                        offset
+                    )
+                    try {
+                        val glowPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply {
+                            alpha = (image.opacity.coerceIn(0f, 1f) * image.glowIntensity.coerceIn(0f, 1f) * 255f).toInt()
+                            colorFilter = PorterDuffColorFilter(image.glowColor.toInt(), PorterDuff.Mode.SRC_IN)
+                        }
+                        val left = image.x + offset[0].toFloat() / source.width * image.width
+                        val top = image.y + offset[1].toFloat() / source.height * image.height
+                        val right = left + alphaMask.width.toFloat() / source.width * image.width
+                        val bottom = top + alphaMask.height.toFloat() / source.height * image.height
+                        canvas.drawBitmap(alphaMask, null, RectF(left, top, right, bottom), glowPaint)
+                    } finally {
+                        alphaMask.recycle()
+                    }
+                }
                 val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply {
                     alpha = (image.opacity.coerceIn(0f, 1f) * 255f).toInt()
                 }
