@@ -126,7 +126,7 @@ fun RiggingScreen(project: StudioProject, repository: ProjectRepository, onBack:
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text("СКЕЛЕТ И СУСТАВЫ", color = Color.White, fontSize = 17.sp, modifier = Modifier.weight(1f))
-            TextButton(onClick = onBack) { Text("К редактору") }
+            TextButton(onClick = onBack) { Text("К сборке персонажа") }
         }
         Text(
             if (editMode == RigEditMode.POSE)
