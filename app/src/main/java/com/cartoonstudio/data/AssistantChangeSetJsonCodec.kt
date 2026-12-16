@@ -25,6 +25,8 @@ object AssistantChangeSetJsonCodec {
                     """{"type":"ensure_scene_frame_count","sceneId":${quote(command.sceneId)},"frameCount":${command.frameCount}}"""
                 is AssistantCommand.SetCameraKeyframe ->
                     """{"type":"set_camera_keyframe","sceneId":${quote(command.sceneId)},"framePosition":${command.framePosition},"centerX":${command.centerX},"centerY":${command.centerY},"zoom":${command.zoom},"rotation":${command.rotation}}"""
+                is AssistantCommand.AnimateImageGlow ->
+                    """{"type":"animate_image_glow","imageId":${quote(command.imageId)},"sceneId":${quote(command.sceneId)},"startFramePosition":${command.startFramePosition},"endFramePosition":${command.endFramePosition},"targetIntensity":${command.targetIntensity},"glowColor":${command.glowColor},"glowRadius":${command.glowRadius}}"""
             }
         }
         return bounded(
@@ -112,6 +114,18 @@ object AssistantChangeSetJsonCodec {
                     centerY = obj.float("centerY"),
                     zoom = obj.float("zoom"),
                     rotation = obj.float("rotation")
+                )
+            }
+            "animate_image_glow" -> {
+                obj.requireKeys(setOf("type", "imageId", "sceneId", "startFramePosition", "endFramePosition", "targetIntensity", "glowColor", "glowRadius"))
+                AssistantCommand.AnimateImageGlow(
+                    imageId = obj.string("imageId", 128),
+                    sceneId = obj.string("sceneId", 128),
+                    startFramePosition = obj.int("startFramePosition"),
+                    endFramePosition = obj.int("endFramePosition"),
+                    targetIntensity = obj.float("targetIntensity"),
+                    glowColor = obj.long("glowColor"),
+                    glowRadius = obj.float("glowRadius")
                 )
             }
             else -> throw IllegalArgumentException("Неизвестный тип команды")
