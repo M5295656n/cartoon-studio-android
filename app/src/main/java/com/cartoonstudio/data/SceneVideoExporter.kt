@@ -86,7 +86,7 @@ class SceneVideoExporter(private val context: Context) {
                         outputIndex == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> {
                             check(!muxerStarted) { "Формат кодека изменился повторно" }
                             trackIndex = muxer!!.addTrack(encoder.outputFormat)
-                            muxer.start()
+                            muxer!!.start()
                             muxerStarted = true
                             idleCount = 0
                         }
@@ -115,7 +115,7 @@ class SceneVideoExporter(private val context: Context) {
                     var inputIndex = encoder.dequeueInputBuffer(10_000)
                     while (inputIndex < 0) {
                         drain(false)
-                        inputIndex = codec.dequeueInputBuffer(10_000)
+                        inputIndex = encoder.dequeueInputBuffer(10_000)
                     }
                     val input = encoder.getInputBuffer(inputIndex) ?: error("Не удалось получить входной буфер кодека")
                     input.clear()
@@ -129,9 +129,9 @@ class SceneVideoExporter(private val context: Context) {
                 }
                 onProgress(Progress(index + 1, frames.size))
             }
-            val eosIndex = codec.dequeueInputBuffer(10_000)
+            val eosIndex = encoder.dequeueInputBuffer(10_000)
             check(eosIndex >= 0) { "Не удалось завершить кодирование видео" }
-            codec.queueInputBuffer(eosIndex, 0, 0, frames.size.toLong() * 1_000_000L / fps,
+            encoder.queueInputBuffer(eosIndex, 0, 0, frames.size.toLong() * 1_000_000L / fps,
                 MediaCodec.BUFFER_FLAG_END_OF_STREAM)
             outputEos = drain(true)
             check(outputEos && muxerStarted) { "Кодек не завершил MP4-файл" }
@@ -198,7 +198,7 @@ class SceneVideoExporter(private val context: Context) {
                     if (index == 0) path.moveTo(point.x, point.y) else path.lineTo(point.x, point.y)
                 }
                 val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                    color = stroke.color.toInt()
+                    color = androidx.compose.ui.graphics.Color(stroke.color.toULong()).toArgb()
                     style = Paint.Style.STROKE
                     strokeCap = Paint.Cap.ROUND
                     strokeJoin = Paint.Join.ROUND
