@@ -58,6 +58,7 @@ import com.cartoonstudio.data.ProjectImage
 import com.cartoonstudio.data.ProjectImageTransform
 import com.cartoonstudio.data.ProjectLayer
 import com.cartoonstudio.data.ProjectRepository
+import com.cartoonstudio.data.SceneVideoExporter
 import com.cartoonstudio.data.ProjectScene
 import com.cartoonstudio.data.RigJoint
 import com.cartoonstudio.data.RigAttachmentTransform
@@ -337,6 +338,8 @@ fun ProjectEditorScreen(project: StudioProject, repository: ProjectRepository, o
     var frameRate by remember { mutableIntStateOf(project.frameRate) }
     var playbackSpeed by remember { mutableFloatStateOf(1f) }
     var isPlaying by remember { mutableStateOf(false) }
+    var exportingVideo by remember { mutableStateOf(false) }
+    var exportProgress by remember { mutableStateOf<Pair<Int, Int>?>(null) }
     var onionSkin by remember { mutableStateOf(false) }
     var objectMode by rememberSaveable { mutableStateOf(false) }
     var selectedImageId by rememberSaveable { mutableStateOf<String?>(null) }
@@ -654,7 +657,40 @@ fun ProjectEditorScreen(project: StudioProject, repository: ProjectRepository, o
                     }
                 },
                 navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.Default.ArrowBack, "Назад") } },
-                actions = {},
+                actions = {
+                    TextButton(
+                        enabled = !exportingVideo && !isPlaying && selectedSceneId != null && frames.isNotEmpty(),
+                        onClick = {
+                            val sceneId = selectedSceneId ?: return@TextButton
+                            exportingVideo = true
+                            exportProgress = 0 to frames.size
+                            scope.launch {
+                                try {
+                                    withContext(Dispatchers.IO) {
+                                        SceneVideoExporter(context).export(repository, project, sceneId) { progress ->
+                                            scope.launch { exportProgress = progress.completedFrames to progress.totalFrames }
+                                        }
+                                    }
+                                    android.widget.Toast.makeText(context, "MP4 сохранён в галерею", android.widget.Toast.LENGTH_LONG).show()
+                                } catch (e: Exception) {
+                                    error = e.message ?: "Не удалось создать MP4"
+                                } finally {
+                                    exportingVideo = false
+                                    exportProgress = null
+                                }
+                            }
+                        }
+                    ) {
+                        if (exportingVideo) {
+                            CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                            Spacer(Modifier.width(6.dp))
+                            Text(exportProgress?.let { it.first.toString() + "/" + it.second } ?: "MP4")
+                        } else {
+                            Icon(Icons.Default.Movie, contentDescription = null)
+                            Text("MP4")
+                        }
+                    }
+                },
                 colors = TopAppBarDefaults.topAppBarColors(containerColor = EditorBackground, titleContentColor = Color.White)
             )
         }
