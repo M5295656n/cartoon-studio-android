@@ -271,7 +271,7 @@ object AssistantChangeSetJsonCodec {
         }
 
         private fun whitespace() {
-            while (index < source.length && source[index] in " \\t\\r\\n") index++
+            while (index < source.length && source[index].isWhitespace()) index++
         }
 
         private fun consume(char: Char): Boolean {
