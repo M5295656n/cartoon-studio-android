@@ -407,6 +407,7 @@ class ProjectRepository(context: Context) {
 
             val createdSceneIds = mutableListOf<String>()
             val createdFrameIds = mutableListOf<String>()
+            val convertedImages = mutableListOf<ProjectImage>()
             val previousLayerVisibility = linkedMapOf<String, Boolean>()
             val previousCameraKeyframes = mutableListOf<CameraKeyframe>()
             val changedCameraKeys = mutableListOf<Pair<String, Int>>()
@@ -447,6 +448,53 @@ class ProjectRepository(context: Context) {
                             )
                             createdFrameIds += frameId
                         }
+                    }
+                    is AssistantCommand.AnimateImageGlow -> {
+                        fun frameIdAt(position: Int): String = db.query(
+                            "animation_frames", arrayOf("id"),
+                            "project_id = ? AND scene_id = ? AND position = ?",
+                            arrayOf(changeSet.projectId, command.sceneId, position.toString()),
+                            null, null, null
+                        ).use { cursor ->
+                            check(cursor.moveToFirst()) { "Кадр для анимации свечения не найден" }
+                            cursor.getString(0)
+                        }
+                        val startFrameId = frameIdAt(command.startFramePosition)
+                        val endFrameId = frameIdAt(command.endFramePosition)
+                        val image = getImages(changeSet.projectId, startFrameId)
+                            .firstOrNull { it.id == command.imageId }
+                            ?: error("Изображение для свечения больше не найдено")
+                        require(image.glowMask.isNotBlank()) { "Для свечения окна сначала создай маску изображения" }
+                        check(db.query(
+                            "animated_objects", arrayOf("id"), "id = ? AND project_id = ?",
+                            arrayOf(image.id, changeSet.projectId), null, null, null
+                        ).use { !it.moveToFirst() }) { "ID изображения уже используется анимируемым объектом" }
+                        db.insertOrThrow("animated_objects", null, ContentValues().apply {
+                            put("id", image.id); put("project_id", changeSet.projectId)
+                            put("layer_id", image.layerId); put("file_path", image.filePath)
+                            put("display_name", image.displayName)
+                            put("glow_enabled", 1); put("glow_color", command.glowColor)
+                            put("glow_intensity", command.targetIntensity)
+                            put("glow_radius", command.glowRadius); put("glow_mask", image.glowMask)
+                            put("created_at", System.currentTimeMillis())
+                        })
+                        fun insertGlowKeyframe(frameId: String, intensity: Float) {
+                            db.insertOrThrow("image_keyframes", null, ContentValues().apply {
+                                put("id", UUID.randomUUID().toString())
+                                put("animated_object_id", image.id); put("frame_id", frameId)
+                                put("x", image.x); put("y", image.y); put("width", image.width)
+                                put("height", image.height); put("rotation", image.rotation)
+                                put("opacity", image.opacity); put("glow_intensity", intensity)
+                                put("created_at", System.currentTimeMillis())
+                            })
+                        }
+                        insertGlowKeyframe(startFrameId, 0f)
+                        insertGlowKeyframe(endFrameId, command.targetIntensity)
+                        check(db.delete(
+                            "project_images", "id = ? AND project_id = ?",
+                            arrayOf(image.id, changeSet.projectId)
+                        ) == 1) { "Не удалось преобразовать изображение в анимируемый объект" }
+                        convertedImages += image
                     }
                     is AssistantCommand.SetLayerVisibility -> {
                         val current = db.query(
@@ -502,6 +550,7 @@ class ProjectRepository(context: Context) {
                 appliedRevision = appliedRevision,
                 createdSceneIds = createdSceneIds,
                 createdFrameIds = createdFrameIds,
+                convertedImages = convertedImages,
                 previousLayerVisibility = previousLayerVisibility,
                 changedCameraKeys = changedCameraKeys,
                 previousCameraKeyframes = previousCameraKeyframes
@@ -519,6 +568,20 @@ class ProjectRepository(context: Context) {
             val current = getAssistantSnapshot(token.projectId)
             check(current.revision == token.appliedRevision) {
                 "После применения команд проект уже изменился. Отмена небезопасна."
+            }
+            token.convertedImages.asReversed().forEach { image ->
+                db.delete("animated_objects", "id = ? AND project_id = ?", arrayOf(image.id, token.projectId))
+                db.insertOrThrow("project_images", null, ContentValues().apply {
+                    put("id", image.id); put("project_id", image.projectId); put("layer_id", image.layerId)
+                    put("frame_id", image.frameId); put("file_path", image.filePath)
+                    put("x", image.x); put("y", image.y); put("width", image.width); put("height", image.height)
+                    put("rotation", image.rotation); put("opacity", image.opacity)
+                    put("display_name", image.displayName)
+                    put("glow_enabled", if (image.glowEnabled) 1 else 0)
+                    put("glow_color", image.glowColor); put("glow_intensity", image.glowIntensity)
+                    put("glow_radius", image.glowRadius); put("glow_mask", image.glowMask)
+                    put("created_at", System.currentTimeMillis())
+                })
             }
             token.createdFrameIds.asReversed().forEach { frameId ->
                 db.delete("animation_frames", "id = ? AND project_id = ?", arrayOf(frameId, token.projectId))
