@@ -1045,9 +1045,8 @@ class ProjectRepository(context: Context) {
             image.x.isFinite() && image.y.isFinite() &&
                 image.width.isFinite() && image.height.isFinite() &&
                 image.rotation.isFinite() && image.opacity.isFinite() && image.opacity in 0f..1f &&
-                image.width in 0.02f..1f && image.height in 0.02f..1f &&
-                image.x >= 0f && image.y >= 0f &&
-                image.x + image.width <= 1.0001f && image.y + image.height <= 1.0001f
+                image.width in 0.02f..5f && image.height in 0.02f..5f &&
+                image.x in -5f..5f && image.y in -5f..5f
         ) { "Неверное положение или размер изображения" }
         val values = ContentValues().apply {
             put("x", image.x); put("y", image.y)
