@@ -112,6 +112,7 @@ internal class ProjectDatabase(context: Context) :
                 width REAL NOT NULL,
                 height REAL NOT NULL,
                 rotation REAL NOT NULL DEFAULT 0,
+                opacity REAL NOT NULL DEFAULT 1,
                 display_name TEXT NOT NULL DEFAULT '',
                 created_at INTEGER NOT NULL,
                 FOREIGN KEY(project_id) REFERENCES projects(id) ON DELETE CASCADE,
@@ -147,6 +148,7 @@ internal class ProjectDatabase(context: Context) :
                 width REAL NOT NULL,
                 height REAL NOT NULL,
                 rotation REAL NOT NULL DEFAULT 0,
+                opacity REAL NOT NULL DEFAULT 1,
                 created_at INTEGER NOT NULL,
                 UNIQUE(animated_object_id, frame_id),
                 FOREIGN KEY(animated_object_id) REFERENCES animated_objects(id) ON DELETE CASCADE,
@@ -267,10 +269,14 @@ internal class ProjectDatabase(context: Context) :
             }
             db.execSQL("CREATE INDEX index_frames_scene_position ON animation_frames(project_id, scene_id, position)")
         }
+        if (oldVersion < 15) {
+            db.execSQL("ALTER TABLE project_images ADD COLUMN opacity REAL NOT NULL DEFAULT 1")
+            db.execSQL("ALTER TABLE image_keyframes ADD COLUMN opacity REAL NOT NULL DEFAULT 1")
+        }
     }
 
     companion object {
         private const val DATABASE_NAME = "cartoon_studio_projects.db"
-        private const val DATABASE_VERSION = 14
+        private const val DATABASE_VERSION = 15
     }
 }

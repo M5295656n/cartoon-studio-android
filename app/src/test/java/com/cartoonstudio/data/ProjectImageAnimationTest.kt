@@ -6,13 +6,14 @@ import org.junit.Assert.assertNull
 import org.junit.Test
 
 class ProjectImageAnimationTest {
-    private fun key(position: Int, x: Float, rotation: Float = 0f) = ImageTransformKeyframe(
+    private fun key(position: Int, x: Float, rotation: Float = 0f, opacity: Float = 1f) = ImageTransformKeyframe(
         framePosition = position,
         x = x,
         y = 0.2f,
         width = 0.3f,
         height = 0.4f,
-        rotation = rotation
+        rotation = rotation,
+        opacity = opacity
     )
 
     @Test
@@ -50,6 +51,23 @@ class ProjectImageAnimationTest {
             5
         )
         assertEquals(0f, result!!.rotation, 0.0001f)
+    }
+
+
+    @Test
+    fun interpolatesOpacityBetweenInvisibleAndVisibleKeyframes() {
+        val result = ProjectImageAnimation.evaluate(
+            listOf(key(0, 0.2f, opacity = 0f), key(10, 0.2f, opacity = 1f)),
+            5
+        )
+        assertEquals(0.5f, result!!.opacity, 0.0001f)
+    }
+
+    @Test
+    fun preservesOpacityBeforeAndAfterKeyframeRange() {
+        val keys = listOf(key(3, 0.2f, opacity = 0.25f), key(8, 0.8f, opacity = 0.75f))
+        assertEquals(0.25f, ProjectImageAnimation.evaluate(keys, 0)!!.opacity, 0.0001f)
+        assertEquals(0.75f, ProjectImageAnimation.evaluate(keys, 12)!!.opacity, 0.0001f)
     }
 
     @Test

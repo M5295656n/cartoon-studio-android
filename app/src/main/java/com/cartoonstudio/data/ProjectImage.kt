@@ -13,5 +13,6 @@ data class ProjectImage(
     val rotation: Float = 0f,
     val animationObjectId: String? = null,
     val rigAttachment: RigAttachment? = null,
-    val displayName: String = ""
+    val displayName: String = "",
+    val opacity: Float = 1f
 )

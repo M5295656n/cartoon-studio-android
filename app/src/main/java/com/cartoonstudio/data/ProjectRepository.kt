@@ -754,6 +754,7 @@ class ProjectRepository(context: Context) {
         require(
             image.x.isFinite() && image.y.isFinite() &&
                 image.width.isFinite() && image.height.isFinite() && image.rotation.isFinite() &&
+                image.opacity.isFinite() && image.opacity in 0f..1f &&
                 image.width in 0.02f..1f && image.height in 0.02f..1f &&
                 image.x >= 0f && image.y >= 0f &&
                 image.x + image.width <= 1.0001f && image.y + image.height <= 1.0001f
@@ -779,14 +780,14 @@ class ProjectRepository(context: Context) {
                 arrayOf(targetFrameId, projectId)
             ).use { it.moveToFirst() }) { "Кадр назначения не найден" }
             val source = db.rawQuery(
-                """SELECT x, y, width, height, rotation
+                """SELECT x, y, width, height, rotation, opacity
                    FROM image_keyframes
                    WHERE animated_object_id = ? AND frame_id = ?""".trimIndent(),
                 arrayOf(objectId, sourceFrameId)
             ).use { cursor ->
                 check(cursor.moveToFirst()) { "На выбранном кадре нет ключевого кадра" }
                 floatArrayOf(cursor.getFloat(0), cursor.getFloat(1), cursor.getFloat(2),
-                    cursor.getFloat(3), cursor.getFloat(4))
+                    cursor.getFloat(3), cursor.getFloat(4), cursor.getFloat(5))
             }
             check(db.rawQuery(
                 "SELECT id FROM image_keyframes WHERE animated_object_id = ? AND frame_id = ?",
@@ -799,6 +800,7 @@ class ProjectRepository(context: Context) {
                 put("x", source[0]); put("y", source[1])
                 put("width", source[2]); put("height", source[3])
                 put("rotation", source[4])
+                put("opacity", source[5])
                 put("created_at", System.currentTimeMillis())
             })
             db.setTransactionSuccessful()
@@ -876,6 +878,7 @@ class ProjectRepository(context: Context) {
             put("width", image.width)
             put("height", image.height)
             put("rotation", image.rotation)
+            put("opacity", image.opacity)
             put("created_at", System.currentTimeMillis())
         }
 
@@ -915,17 +918,20 @@ class ProjectRepository(context: Context) {
                 c.getFloat(c.getColumnIndexOrThrow("width")),
                 c.getFloat(c.getColumnIndexOrThrow("height")),
                 c.getFloat(c.getColumnIndexOrThrow("rotation")),
-                displayName = c.getString(c.getColumnIndexOrThrow("display_name"))
+                displayName = c.getString(c.getColumnIndexOrThrow("display_name")),
+                opacity = c.getFloat(c.getColumnIndexOrThrow("opacity"))
             )
         }
 
-        val framePosition = db.query(
-            "animation_frames", arrayOf("position"), "id = ? AND project_id = ?",
+        val frameInfo = db.query(
+            "animation_frames", arrayOf("position", "scene_id"), "id = ? AND project_id = ?",
             arrayOf(frameId, projectId), null, null, null
         ).use { c ->
             check(c.moveToFirst()) { "Кадр не найден" }
-            c.getInt(0)
+            c.getInt(0) to c.getString(1)
         }
+        val framePosition = frameInfo.first
+        val frameSceneId = frameInfo.second
         val objects = db.query(
             "animated_objects", null, "project_id = ?", arrayOf(projectId),
             null, null, "created_at ASC"
@@ -935,21 +941,22 @@ class ProjectRepository(context: Context) {
                 val objectId = objectCursor.getString(objectCursor.getColumnIndexOrThrow("id"))
                 val keyframes = mutableListOf<ImageTransformKeyframe>()
                 val keys = db.rawQuery(
-                    """SELECT k.x, k.y, k.width, k.height, k.rotation, f.position
+                    """SELECT k.x, k.y, k.width, k.height, k.rotation, k.opacity, f.position
                        FROM image_keyframes k
                        INNER JOIN animation_frames f ON f.id = k.frame_id
-                       WHERE k.animated_object_id = ?
+                       WHERE k.animated_object_id = ? AND f.scene_id = ?
                        ORDER BY f.position ASC""".trimIndent(),
-                    arrayOf(objectId)
+                    arrayOf(objectId, frameSceneId)
                 )
                 keys.use { keyCursor ->
                     while (keyCursor.moveToNext()) keyframes += ImageTransformKeyframe(
-                        framePosition = keyCursor.getInt(5),
+                        framePosition = keyCursor.getInt(6),
                         x = keyCursor.getFloat(0),
                         y = keyCursor.getFloat(1),
                         width = keyCursor.getFloat(2),
                         height = keyCursor.getFloat(3),
-                        rotation = keyCursor.getFloat(4)
+                        rotation = keyCursor.getFloat(4),
+                        opacity = keyCursor.getFloat(5)
                     )
                 }
                 val transform = ProjectImageAnimation.evaluate(keyframes, framePosition) ?: continue
@@ -964,6 +971,7 @@ class ProjectRepository(context: Context) {
                     width = transform.width,
                     height = transform.height,
                     rotation = transform.rotation,
+                    opacity = transform.opacity,
                     animationObjectId = objectId,
                     rigAttachment = attachments[objectId],
                     displayName = objectCursor.getString(objectCursor.getColumnIndexOrThrow("display_name"))
@@ -982,7 +990,7 @@ class ProjectRepository(context: Context) {
         require(
             image.x.isFinite() && image.y.isFinite() &&
                 image.width.isFinite() && image.height.isFinite() &&
-                image.rotation.isFinite() &&
+                image.rotation.isFinite() && image.opacity.isFinite() && image.opacity in 0f..1f &&
                 image.width in 0.02f..1f && image.height in 0.02f..1f &&
                 image.x >= 0f && image.y >= 0f &&
                 image.x + image.width <= 1.0001f && image.y + image.height <= 1.0001f
@@ -991,6 +999,7 @@ class ProjectRepository(context: Context) {
             put("x", image.x); put("y", image.y)
             put("width", image.width); put("height", image.height)
             put("rotation", image.rotation)
+            put("opacity", image.opacity)
         }
         check(database.writableDatabase.update(
             "project_images", values, "id = ? AND project_id = ?", arrayOf(image.id, projectId)

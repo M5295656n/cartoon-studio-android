@@ -569,7 +569,8 @@ fun ProjectEditorScreen(project: StudioProject, repository: ProjectRepository, o
                                 drawImage(
                                     image = bitmap,
                                     dstOffset = IntOffset(left.toInt(), top.toInt()),
-                                    dstSize = IntSize(width.toInt().coerceAtLeast(1), height.toInt().coerceAtLeast(1))
+                                    dstSize = IntSize(width.toInt().coerceAtLeast(1), height.toInt().coerceAtLeast(1)),
+                                    alpha = image.opacity.coerceIn(0f, 1f)
                                 )
                                 if (image.id == selectedImageId && objectMode) {
                                     drawRect(
@@ -705,6 +706,32 @@ fun ProjectEditorScreen(project: StudioProject, repository: ProjectRepository, o
                             } catch (e: Exception) { error = e.message ?: "Не удалось удалить объект" }
                         }
                     }) { Icon(Icons.Default.Delete, "Удалить объект", tint = Color(0xFFFF8A80)) }
+                }
+                Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text("Прозрачность", color = Color.LightGray, fontSize = 12.sp)
+                    Slider(
+                        modifier = Modifier.weight(1f).padding(horizontal = 8.dp),
+                        value = selectedImage.opacity.coerceIn(0f, 1f),
+                        onValueChange = { opacity ->
+                            val frameId = currentFrame?.id
+                            if (frameId != null) imagePreviews = imagePreviews + (frameId to imagePreviews[frameId].orEmpty().map {
+                                if (it.id == selectedImage.id) it.copy(opacity = opacity) else it
+                            })
+                        },
+                        onValueChangeFinished = {
+                            val frameId = currentFrame?.id
+                            val updated = imagePreviews[frameId].orEmpty().firstOrNull { it.id == selectedImage.id }
+                            if (updated != null) {
+                                if (updated.animationObjectId == null) {
+                                    scope.launch {
+                                        try { withContext(Dispatchers.IO) { repository.updateImageTransform(project.id, updated) } }
+                                        catch (e: Exception) { error = e.message ?: "Не удалось сохранить прозрачность" }
+                                    }
+                                } else keyframeNotice = "Прозрачность изменена. Нажми «Сохранить ключ»."
+                            }
+                        }
+                    )
+                    Text("${(selectedImage.opacity * 100).toInt()}%", color = Color.White, fontSize = 12.sp)
                 }
             }
             if (showRigBindingDialog && selectedImage != null) {
