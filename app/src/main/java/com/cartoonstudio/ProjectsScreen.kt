@@ -34,6 +34,8 @@ fun ProjectsScreen(
     onRename: (StudioProject, String) -> Unit,
     onDuplicate: (StudioProject) -> Unit,
     onExport: (StudioProject) -> Unit,
+    onAssistantExport: (StudioProject) -> Unit,
+    onAssistantImport: (StudioProject) -> Unit,
     onImport: () -> Unit,
     onDelete: (StudioProject) -> Unit,
     errorMessage: String?,
@@ -106,6 +108,8 @@ fun ProjectsScreen(
                             onRename = { renameTarget = project },
                             onDuplicate = { onDuplicate(project) },
                             onExport = { onExport(project) },
+                            onAssistantExport = { onAssistantExport(project) },
+                            onAssistantImport = { onAssistantImport(project) },
                             onDelete = { deleteTarget = project }
                         )
                     }
@@ -202,6 +206,8 @@ private fun ProjectCard(
     onRename: () -> Unit,
     onDuplicate: () -> Unit,
     onExport: () -> Unit,
+    onAssistantExport: () -> Unit,
+    onAssistantImport: () -> Unit,
     onDelete: () -> Unit
 ) {
     var menuOpen by remember { mutableStateOf(false) }
@@ -230,6 +236,9 @@ private fun ProjectCard(
                     DropdownMenuItem(text = { Text("Переименовать") }, leadingIcon = { Icon(Icons.Default.Edit, null) }, onClick = { menuOpen = false; onRename() })
                     DropdownMenuItem(text = { Text("Создать копию") }, leadingIcon = { Icon(Icons.Default.ContentCopy, null) }, onClick = { menuOpen = false; onDuplicate() })
                     DropdownMenuItem(text = { Text("Экспортировать проект") }, leadingIcon = { Icon(Icons.Default.Archive, null) }, onClick = { menuOpen = false; onExport() })
+                    HorizontalDivider()
+                    DropdownMenuItem(text = { Text("Передать контекст ChatGPT") }, leadingIcon = { Icon(Icons.Default.UploadFile, null) }, onClick = { menuOpen = false; onAssistantExport() })
+                    DropdownMenuItem(text = { Text("Импорт команд ChatGPT") }, leadingIcon = { Icon(Icons.Default.Download, null) }, onClick = { menuOpen = false; onAssistantImport() })
                     DropdownMenuItem(text = { Text("Удалить") }, leadingIcon = { Icon(Icons.Default.Delete, null) }, onClick = { menuOpen = false; onDelete() })
                 }
             }
