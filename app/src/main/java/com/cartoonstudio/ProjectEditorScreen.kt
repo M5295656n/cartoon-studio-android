@@ -432,6 +432,21 @@ fun ProjectEditorScreen(project: StudioProject, repository: ProjectRepository, o
         )
     }
 
+    fun maskLocalPoint(image: ProjectImage, point: Offset): NormalizedPoint? {
+        if (image.rigAttachment != null || canvasSize.width <= 0 || canvasSize.height <= 0) return null
+        val centerX = (image.x + image.width / 2f) * canvasSize.width
+        val centerY = (image.y + image.height / 2f) * canvasSize.height
+        val dx = point.x - centerX
+        val dy = point.y - centerY
+        val radians = Math.toRadians(-image.rotation.toDouble())
+        val localX = centerX + dx * kotlin.math.cos(radians).toFloat() - dy * kotlin.math.sin(radians).toFloat()
+        val localY = centerY + dx * kotlin.math.sin(radians).toFloat() + dy * kotlin.math.cos(radians).toFloat()
+        val x = (localX / canvasSize.width - image.x) / image.width
+        val y = (localY / canvasSize.height - image.y) / image.height
+        if (x !in 0f..1f || y !in 0f..1f) return null
+        return NormalizedPoint(x, y)
+    }
+
     fun changeSelectedImage(transform: (ProjectImage) -> ProjectImage) {
         val frameId = currentFrame?.id ?: return
         val current = imagePreviews[frameId].orEmpty().firstOrNull { it.id == selectedImageId } ?: return
@@ -594,9 +609,37 @@ fun ProjectEditorScreen(project: StudioProject, repository: ProjectRepository, o
                                 }
                             }
                         }
-                        .pointerInput(currentFrame?.id, selectedLayerId, brushColor, canvasSize, isPlaying, objectMode, layers, rigJoints) {
+                        .pointerInput(currentFrame?.id, selectedLayerId, brushColor, canvasSize, isPlaying, objectMode, glowMaskMode, selectedImageId, glowMaskBrush, layers, rigJoints) {
                             if (!isPlaying) {
-                                if (objectMode) {
+                                if (glowMaskMode && objectMode) {
+                                    val maskTarget = selectedImage
+                                    if (maskTarget != null && maskTarget.rigAttachment == null) {
+                                        detectDragGestures(
+                                            onDragStart = { start ->
+                                                glowMaskDraft = listOfNotNull(maskLocalPoint(maskTarget, start))
+                                            },
+                                            onDrag = { change, _ ->
+                                                maskLocalPoint(maskTarget, change.position)?.let { glowMaskDraft = glowMaskDraft + it }
+                                                change.consume()
+                                            },
+                                            onDragEnd = {
+                                                if (glowMaskDraft.size > 1) {
+                                                    val stroke = glowMaskBrush.toString() + "@" +
+                                                        glowMaskDraft.joinToString(";") { it.x.toString() + "," + it.y.toString() }
+                                                    val updated = maskTarget.copy(
+                                                        glowMask = listOf(maskTarget.glowMask, stroke).filter { it.isNotBlank() }.joinToString("|")
+                                                    )
+                                                    imagePreviews = imagePreviews.mapValues { (_, images) ->
+                                                        images.map { if (it.id == updated.id) updated else it }
+                                                    }
+                                                    persistGlow(updated)
+                                                }
+                                                glowMaskDraft = emptyList()
+                                            },
+                                            onDragCancel = { glowMaskDraft = emptyList() }
+                                        )
+                                    }
+                                } else if (objectMode) {
                                     var activeImageId: String? = null
                                     var moved = false
                                     detectDragGestures(
