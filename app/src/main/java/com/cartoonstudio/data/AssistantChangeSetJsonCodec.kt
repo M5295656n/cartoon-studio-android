@@ -49,7 +49,7 @@ object AssistantChangeSetJsonCodec {
             """{"id":${quote(it.id)},"name":${quote(it.name)},"position":${it.position},"visible":${it.visible}}"""
         }
         val images = context.images.joinToString(",") {
-            val safeName = it.displayName.substringAfterLast('/').substringAfterLast('\\\')
+            val safeName = it.displayName.substringAfterLast('/').substringAfterLast(92.toChar())
             """{"id":${quote(it.id)},"displayName":${quote(safeName)},"layerName":${quote(it.layerName)},"sceneId":${quote(it.sceneId)},"framePosition":${it.framePosition},"hasGlowMask":${it.hasGlowMask}}"""
         }
         return bounded(
