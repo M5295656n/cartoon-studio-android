@@ -776,7 +776,7 @@ class ProjectRepository(context: Context) {
                 image.width.isFinite() && image.height.isFinite() && image.rotation.isFinite() &&
                 image.opacity.isFinite() && image.opacity in 0f..1f &&
                 image.glowIntensity.isFinite() && image.glowIntensity in 0f..1f &&
-                image.width in 0.02f..5f && image.height in 0.02f..5f &&
+                image.width in 0.0001f..5f && image.height in 0.0001f..5f &&
                 image.x in -5f..5f && image.y in -5f..5f
         ) { "Неверное положение или размер изображения" }
         database.writableDatabase.insertWithOnConflict(
@@ -1045,7 +1045,7 @@ class ProjectRepository(context: Context) {
             image.x.isFinite() && image.y.isFinite() &&
                 image.width.isFinite() && image.height.isFinite() &&
                 image.rotation.isFinite() && image.opacity.isFinite() && image.opacity in 0f..1f &&
-                image.width in 0.02f..5f && image.height in 0.02f..5f &&
+                image.width in 0.0001f..5f && image.height in 0.0001f..5f &&
                 image.x in -5f..5f && image.y in -5f..5f
         ) { "Неверное положение или размер изображения" }
         val values = ContentValues().apply {
