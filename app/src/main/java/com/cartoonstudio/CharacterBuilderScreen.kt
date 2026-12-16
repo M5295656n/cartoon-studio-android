@@ -377,10 +377,11 @@ fun CharacterBuilderScreen(
                             0.9f,
                             0.9f * selectedBitmap.width.toFloat() /
                                 (canvasRatio * selectedBitmap.height.toFloat())
-                        ).coerceAtLeast(0.04f)
+                        )
+                        val minWidthForAspect = minOf(0.04f, maxWidthForAspect)
                         Text("Размер детали · ${(selectedPart.width * 100f).toInt()}% ширины холста", color = Color.White, fontSize = 12.sp)
                         Slider(
-                            value = selectedPart.width.coerceIn(0.04f, maxWidthForAspect),
+                            value = selectedPart.width.coerceIn(minWidthForAspect, maxWidthForAspect),
                             onValueChange = { newWidth ->
                                 val newHeight = CharacterPartSizing.heightForWidth(
                                     newWidth, selectedBitmap.width, selectedBitmap.height, canvasRatio
@@ -404,7 +405,7 @@ fun CharacterBuilderScreen(
                                     }
                                 }
                             },
-                            valueRange = 0.04f..maxWidthForAspect
+                            valueRange = minWidthForAspect..maxWidthForAspect
                         )
                     }
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
