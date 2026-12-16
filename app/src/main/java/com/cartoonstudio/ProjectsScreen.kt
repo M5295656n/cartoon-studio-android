@@ -34,6 +34,7 @@ fun ProjectsScreen(
     onRename: (StudioProject, String) -> Unit,
     onDuplicate: (StudioProject) -> Unit,
     onExport: (StudioProject) -> Unit,
+    onImport: () -> Unit,
     onDelete: (StudioProject) -> Unit,
     errorMessage: String?,
     onErrorDismiss: () -> Unit
@@ -80,6 +81,7 @@ fun ProjectsScreen(
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text("ПРОЕКТЫ", color = Color.LightGray, fontSize = 11.sp, fontWeight = FontWeight.Bold)
                 Spacer(Modifier.weight(1f))
+                TextButton(onClick = onImport) { Text("Импорт проекта") }
                 Text("${projects.size}", color = Accent, fontSize = 12.sp)
             }
             Spacer(Modifier.height(10.dp))
