@@ -104,22 +104,13 @@ private fun parseGlowMask(encoded: String): List<Pair<Float, List<NormalizedPoin
     }
 
 private fun createGlowPreview(path: String, color: Long, radiusFraction: Float, glowMask: String): Bitmap? {
-    // Do not blur the entire rectangular source: opaque backgrounds create a colored square.
-    // A glow is rendered only after the user has defined a mask.
-    if (glowMask.isBlank()) return null
     var source: Bitmap? = null
     var output: Bitmap? = null
     return try {
-        // Glow is an optional visual effect. Keep its temporary bitmap much smaller
-        // than the editor source bitmap so enabling it cannot duplicate a huge image
-        // in memory on mid-range Android devices.
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         BitmapFactory.decodeFile(path, bounds)
         if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
         var sampleSize = 1
-        // Keep the optional effect preview tiny. The editor already holds the
-        // original decoded image; a second near-full-size ARGB bitmap can exhaust
-        // memory on devices with limited graphics heap.
         while (bounds.outWidth / sampleSize > 512 || bounds.outHeight / sampleSize > 512) {
             sampleSize *= 2
         }
@@ -128,17 +119,20 @@ private fun createGlowPreview(path: String, color: Long, radiusFraction: Float, 
             inPreferredConfig = Bitmap.Config.ARGB_8888
         }) ?: return null
         if (source.width <= 0 || source.height <= 0) return null
-        val radius = (minOf(source.width, source.height) * radiusFraction).coerceIn(3f, 48f)
-        val padding = (radius * 2.5f).toInt().coerceIn(6, 120)
-        val maskStrokes = parseGlowMask(glowMask)
-        if (maskStrokes.isEmpty()) return null
+
+        val radius = (minOf(source.width, source.height) * radiusFraction).coerceIn(3f, 64f)
+        val padding = (radius * 3f).toInt().coerceIn(8, 160)
         output = Bitmap.createBitmap(
             source.width + padding * 2,
             source.height + padding * 2,
             Bitmap.Config.ARGB_8888
         )
         val canvas = AndroidCanvas(output)
-        maskStrokes.forEach { (brushFraction, points) ->
+        val maskStrokes = parseGlowMask(glowMask)
+
+        if (maskStrokes.isNotEmpty()) {
+            // Optional precision mode: glow only the strokes/areas selected by the user.
+            maskStrokes.forEach { (brushFraction, points) ->
                 val maskPath = android.graphics.Path()
                 points.forEachIndexed { index, point ->
                     val x = padding + point.x * source.width
@@ -154,6 +148,15 @@ private fun createGlowPreview(path: String, color: Long, radiusFraction: Float, 
                     maskFilter = BlurMaskFilter(radius, BlurMaskFilter.Blur.NORMAL)
                 }
                 canvas.drawPath(maskPath, maskPaint)
+            }
+        } else {
+            // Default mode: blur the imported image's own alpha silhouette.
+            // Transparent PNGs glow around the actual object without requiring a hand-drawn mask.
+            val glowPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply {
+                colorFilter = PorterDuffColorFilter(color.toInt(), PorterDuff.Mode.SRC_IN)
+                maskFilter = BlurMaskFilter(radius, BlurMaskFilter.Blur.NORMAL)
+            }
+            canvas.drawBitmap(source, padding.toFloat(), padding.toFloat(), glowPaint)
         }
         output
     } catch (_: OutOfMemoryError) {
@@ -166,7 +169,6 @@ private fun createGlowPreview(path: String, color: Long, radiusFraction: Float, 
         source?.takeUnless { it.isRecycled }?.recycle()
     }
 }
-
 
 /**
  * Selects a connected region of similar colors around a tap.
@@ -1105,7 +1107,7 @@ fun ProjectEditorScreen(project: StudioProject, repository: ProjectRepository, o
                     }
                     if (selectedImage.glowEnabled) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text("Область свечения", color = Color.LightGray, fontSize = 11.sp, modifier = Modifier.weight(1f))
+                            Text("Область свечения · необязательно", color = Color.LightGray, fontSize = 11.sp, modifier = Modifier.weight(1f))
                             TextButton(onClick = {
                                 if (selectedImage.rigAttachment != null) {
                                     error = "Маска для частей, привязанных к скелету, пока недоступна"
@@ -1116,7 +1118,7 @@ fun ProjectEditorScreen(project: StudioProject, repository: ProjectRepository, o
                                     glowMaskZoom = 1f
                                     glowMaskPanX = 0f; glowMaskPanY = 0f
                                 }
-                            }) { Text(if (glowMaskMode) "Готово" else "Рисовать маску") }
+                            }) { Text(if (glowMaskMode) "Готово" else "Выделить вручную") }
                             TextButton(onClick = {
                                 changeSelectedGlow({ it.copy(glowMask = "") }, persist = true)
                                 glowMaskDraft = emptyList()
