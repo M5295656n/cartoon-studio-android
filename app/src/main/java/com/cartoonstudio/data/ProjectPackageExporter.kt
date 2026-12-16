@@ -35,7 +35,7 @@ class ProjectPackageExporter(context: Context) {
             uniqueAssets.getOrPut(digest) {
                 val extension = file.extension.lowercase(Locale.ROOT)
                     .filter { it.isLetterOrDigit() }.take(8).ifBlank { "bin" }
-                AssetRecord(digest, file, digest, "assets/$digest.$extension", digest, file.length())
+                AssetRecord(file, digest, "assets/$digest.$extension", digest, file.length())
             }
         }
         val assetRecords = uniqueAssets.values.toList()
