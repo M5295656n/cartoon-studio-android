@@ -33,6 +33,7 @@ fun ProjectsScreen(
     onOpen: (StudioProject) -> Unit,
     onRename: (StudioProject, String) -> Unit,
     onDuplicate: (StudioProject) -> Unit,
+    onExport: (StudioProject) -> Unit,
     onDelete: (StudioProject) -> Unit,
     errorMessage: String?,
     onErrorDismiss: () -> Unit
@@ -102,6 +103,7 @@ fun ProjectsScreen(
                             onOpen = { onOpen(project) },
                             onRename = { renameTarget = project },
                             onDuplicate = { onDuplicate(project) },
+                            onExport = { onExport(project) },
                             onDelete = { deleteTarget = project }
                         )
                     }
@@ -197,6 +199,7 @@ private fun ProjectCard(
     onOpen: () -> Unit,
     onRename: () -> Unit,
     onDuplicate: () -> Unit,
+    onExport: () -> Unit,
     onDelete: () -> Unit
 ) {
     var menuOpen by remember { mutableStateOf(false) }
@@ -224,6 +227,7 @@ private fun ProjectCard(
                 DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
                     DropdownMenuItem(text = { Text("Переименовать") }, leadingIcon = { Icon(Icons.Default.Edit, null) }, onClick = { menuOpen = false; onRename() })
                     DropdownMenuItem(text = { Text("Создать копию") }, leadingIcon = { Icon(Icons.Default.ContentCopy, null) }, onClick = { menuOpen = false; onDuplicate() })
+                    DropdownMenuItem(text = { Text("Экспортировать проект") }, leadingIcon = { Icon(Icons.Default.Archive, null) }, onClick = { menuOpen = false; onExport() })
                     DropdownMenuItem(text = { Text("Удалить") }, leadingIcon = { Icon(Icons.Default.Delete, null) }, onClick = { menuOpen = false; onDelete() })
                 }
             }
