@@ -17,8 +17,8 @@ android {
         applicationId = "com.cartoonstudio"
         minSdk = 26
         targetSdk = 35
-        versionCode = 37
-        versionName = "1.5.13"
+        versionCode = 38
+        versionName = "1.5.14"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
@@ -40,7 +40,10 @@ android {
         }
     }
 
-    buildFeatures { compose = true }
+    buildFeatures {
+        compose = true
+        buildConfig = true
+    }
 
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
