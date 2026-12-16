@@ -182,7 +182,7 @@ private fun createColorSelectionMask(path: String, seed: NormalizedPoint, tolera
             source, (source.width * factor).toInt().coerceAtLeast(1),
             (source.height * factor).toInt().coerceAtLeast(1), true
         ) else source
-        val bitmap = scaled
+        val bitmap = scaled ?: return null
         val width = bitmap.width
         val height = bitmap.height
         val total = width * height
