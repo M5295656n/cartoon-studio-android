@@ -137,6 +137,10 @@ class ProjectRepository(context: Context) {
                         put("id", newObjectId); put("project_id", targetProjectId)
                         put("layer_id", targetLayerId); put("file_path", part.filePath)
                         put("display_name", part.displayName.ifBlank { part.filePath.substringAfterLast('/') })
+                        put("glow_enabled", if (part.glowEnabled) 1 else 0)
+                        put("glow_color", part.glowColor)
+                        put("glow_intensity", part.glowIntensity)
+                        put("glow_radius", part.glowRadius)
                         put("created_at", now)
                     })
                     db.insertOrThrow("image_keyframes", null, ContentValues().apply {
@@ -144,6 +148,7 @@ class ProjectRepository(context: Context) {
                         put("animated_object_id", newObjectId); put("frame_id", targetFrameId)
                         put("x", part.x); put("y", part.y); put("width", part.width)
                         put("height", part.height); put("rotation", part.rotation)
+                        put("glow_intensity", part.glowIntensity)
                         put("created_at", now)
                     })
                     val attachment = part.rigAttachment
@@ -164,7 +169,13 @@ class ProjectRepository(context: Context) {
                         put("frame_id", targetFrameId); put("file_path", part.filePath)
                         put("x", part.x); put("y", part.y); put("width", part.width)
                         put("height", part.height); put("rotation", part.rotation)
-                        put("display_name", part.displayName); put("created_at", now)
+                        put("display_name", part.displayName)
+                        put("opacity", part.opacity)
+                        put("glow_enabled", if (part.glowEnabled) 1 else 0)
+                        put("glow_color", part.glowColor)
+                        put("glow_intensity", part.glowIntensity)
+                        put("glow_radius", part.glowRadius)
+                        put("created_at", now)
                     })
                 }
             }
