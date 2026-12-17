@@ -442,6 +442,7 @@ fun ProjectEditorScreen(project: StudioProject, repository: ProjectRepository, o
     var glowPreviews by remember { mutableStateOf<Map<String, ImageBitmap>>(emptyMap()) }
     var glowMaskOverlays by remember { mutableStateOf<Map<String, ImageBitmap>>(emptyMap()) }
     var glowMaskMode by rememberSaveable { mutableStateOf(false) }
+    var glowContourMode by rememberSaveable { mutableStateOf(false) }
     var glowMaskDraft by rememberSaveable(stateSaver = listSaver<List<NormalizedPoint>, Float>(save = { points -> points.flatMap { listOf(it.x, it.y) } }, restore = { values -> values.chunked(2).mapNotNull { pair -> if (pair.size == 2) NormalizedPoint(pair[0], pair[1]) else null } })) { mutableStateOf(emptyList()) }
     var glowMaskBrush by rememberSaveable { mutableFloatStateOf(0.06f) }
     var glowMaskZoom by rememberSaveable { mutableFloatStateOf(1f) }
@@ -957,7 +958,7 @@ fun ProjectEditorScreen(project: StudioProject, repository: ProjectRepository, o
                                 }
                             }
                         }
-                        .pointerInput(currentFrame?.id, selectedLayerId, brushColor, canvasSize, isPlaying, objectMode, glowMaskMode, selectedImageId, selectedImage?.glowMask, glowMaskBrush, layers, rigJoints) {
+                        .pointerInput(currentFrame?.id, selectedLayerId, brushColor, canvasSize, isPlaying, objectMode, glowMaskMode, glowContourMode, selectedImageId, selectedImage?.glowMask, glowMaskBrush, layers, rigJoints) {
                             if (!isPlaying) {
                                 if (glowMaskMode && objectMode) {
                                     val maskTarget = selectedImage
@@ -986,6 +987,10 @@ fun ProjectEditorScreen(project: StudioProject, repository: ProjectRepository, o
                                                         glowAutoSelectBusy = false
                                                     }
                                                 }
+                                            }
+                                        } else if (glowContourMode) {
+                                            detectTapGestures { tap ->
+                                                maskLocalPoint(maskTarget, tap)?.let { point -> glowMaskDraft = glowMaskDraft + point }
                                             }
                                         } else detectDragGestures(
                                             onDragStart = { start ->
@@ -1158,6 +1163,7 @@ fun ProjectEditorScreen(project: StudioProject, repository: ProjectRepository, o
                                             val py = top + point.y * height
                                             if (index == 0) maskPath.moveTo(px, py) else maskPath.lineTo(px, py)
                                         }
+                                        if (brushFraction == 0f) maskPath.close()
                                         drawPath(maskPath, Color(0xFFFF4081).copy(alpha = 0.72f),
                                             style = Stroke(width = (minOf(width, height) * brushFraction).coerceAtLeast(2f), cap = StrokeCap.Round))
                                     }
@@ -1168,8 +1174,9 @@ fun ProjectEditorScreen(project: StudioProject, repository: ProjectRepository, o
                                             val py = top + point.y * height
                                             if (index == 0) draftPath.moveTo(px, py) else draftPath.lineTo(px, py)
                                         }
+                                        if (glowContourMode && glowMaskDraft.size >= 3) draftPath.close()
                                         drawPath(draftPath, Color(0xFFFF4081),
-                                            style = Stroke(width = (minOf(width, height) * glowMaskBrush).coerceAtLeast(2f), cap = StrokeCap.Round))
+                                            style = Stroke(width = (minOf(width, height) * if (glowContourMode) 0.006f else glowMaskBrush).coerceAtLeast(2f), cap = StrokeCap.Round))
                                     }
                                 }
                                 if (image.id == selectedImageId && objectMode) {
@@ -1385,11 +1392,27 @@ fun ProjectEditorScreen(project: StudioProject, repository: ProjectRepository, o
                             }, enabled = selectedImage.glowMask.isNotBlank()) { Text("Очистить") }
                         }
                         if (glowMaskMode) {
-                            Text(if (glowAutoSelectMode) "Нажми на участок изображения — приложение выделит связанную область похожего цвета. Для сложных границ переключись на ручную кисть." else "По умолчанию светится всё изображение. Кистью можно добавить более яркое свечение на выбранный участок. Одним пальцем рисуй, двумя — увеличивай и перемещай.",
+                            Text(if (glowAutoSelectMode) "Нажми на участок изображения — приложение выделит связанную область похожего цвета." else if (glowContourMode) "Отмечай касаниями углы стекла, затем нажми «Замкнуть контур». Для точности увеличь изображение." else "Кистью выделяй область свечения. Двумя пальцами увеличивай и перемещай изображение.",
                                 color = Color(0xFFFFB4D2), fontSize = 10.sp)
                             Row(verticalAlignment = Alignment.CenterVertically) {
-                                TextButton(onClick = { glowAutoSelectMode = !glowAutoSelectMode; glowMaskDraft = emptyList() }) {
+                                TextButton(onClick = { glowAutoSelectMode = !glowAutoSelectMode; glowContourMode = false; glowMaskDraft = emptyList() }) {
                                     Text(if (glowAutoSelectMode) "Ручная кисть" else "Выделить касанием")
+                                }
+                                TextButton(onClick = { glowContourMode = !glowContourMode; glowAutoSelectMode = false; glowMaskDraft = emptyList() }) {
+                                    Text(if (glowContourMode) "Кисть" else "Контур")
+                                }
+                                if (glowContourMode) {
+                                    TextButton(onClick = {
+                                        val target = selectedImage
+                                        if (target != null && glowMaskDraft.size >= 3) {
+                                            val polygon = "0@" + glowMaskDraft.joinToString(";") { it.x.toString() + "," + it.y.toString() }
+                                            val updated = target.copy(glowMask = listOf(target.glowMask, polygon).filter { it.isNotBlank() }.joinToString("|"))
+                                            imagePreviews = imagePreviews.mapValues { (_, images) -> images.map { if (it.id == updated.id) updated else it } }
+                                            persistGlow(updated)
+                                            glowMaskDraft = emptyList()
+                                        } else error = "Для контура нужно отметить минимум три точки"
+                                    }, enabled = glowMaskDraft.size >= 3) { Text("Замкнуть (${glowMaskDraft.size})") }
+                                    TextButton(onClick = { glowMaskDraft = glowMaskDraft.dropLast(1) }, enabled = glowMaskDraft.isNotEmpty()) { Text("Отменить точку") }
                                 }
                                 if (glowAutoSelectBusy) {
                                     CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
