@@ -468,6 +468,8 @@ fun ProjectEditorScreen(project: StudioProject, repository: ProjectRepository, o
     var glowMaskMode by rememberSaveable { mutableStateOf(false) }
     var glowContourMode by rememberSaveable { mutableStateOf(false) }
     var glowMaskDraft by rememberSaveable(stateSaver = listSaver<List<NormalizedPoint>, Float>(save = { points -> points.flatMap { listOf(it.x, it.y) } }, restore = { values -> values.chunked(2).mapNotNull { pair -> if (pair.size == 2) NormalizedPoint(pair[0], pair[1]) else null } })) { mutableStateOf(emptyList()) }
+    var glowMaskUndo by remember { mutableStateOf<Map<String, List<String>>>(emptyMap()) }
+    var glowMaskRedo by remember { mutableStateOf<Map<String, List<String>>>(emptyMap()) }
     var glowMaskBrush by rememberSaveable { mutableFloatStateOf(0.06f) }
     var glowMaskZoom by rememberSaveable { mutableFloatStateOf(1f) }
     var glowMaskPanX by rememberSaveable { mutableFloatStateOf(0f) }
@@ -717,6 +719,38 @@ fun ProjectEditorScreen(project: StudioProject, repository: ProjectRepository, o
         if (persist) persistGlow(updated)
     }
 
+    fun updateGlowMask(image: ProjectImage, newMask: String) {
+        if (image.glowMask == newMask) return
+        glowMaskUndo = glowMaskUndo + (image.id to (glowMaskUndo[image.id].orEmpty() + image.glowMask).takeLast(50))
+        glowMaskRedo = glowMaskRedo - image.id
+        val updated = image.copy(glowMask = newMask)
+        imagePreviews = imagePreviews.mapValues { (_, images) ->
+            images.map { if (it.id == updated.id) updated else it }
+        }
+        persistGlow(updated)
+    }
+
+    fun restoreGlowMask(image: ProjectImage, undo: Boolean) {
+        val source = if (undo) glowMaskUndo else glowMaskRedo
+        val target = if (undo) glowMaskRedo else glowMaskUndo
+        val history = source[image.id].orEmpty()
+        if (history.isEmpty()) return
+        val replacement = history.last()
+        val updated = image.copy(glowMask = replacement)
+        val current = target[image.id].orEmpty() + image.glowMask
+        if (undo) {
+            glowMaskUndo = glowMaskUndo + (image.id to history.dropLast(1))
+            glowMaskRedo = glowMaskRedo + (image.id to current.takeLast(50))
+        } else {
+            glowMaskRedo = glowMaskRedo + (image.id to history.dropLast(1))
+            glowMaskUndo = glowMaskUndo + (image.id to current.takeLast(50))
+        }
+        imagePreviews = imagePreviews.mapValues { (_, images) ->
+            images.map { if (it.id == updated.id) updated else it }
+        }
+        persistGlow(updated)
+    }
+
     fun imageContains(image: ProjectImage, point: NormalizedPoint): Boolean {
         val attachment = image.rigAttachment ?: return ProjectImageTransform.contains(image, point)
         val width = canvasSize.width.toFloat()
@@ -925,7 +959,29 @@ fun ProjectEditorScreen(project: StudioProject, repository: ProjectRepository, o
             Spacer(Modifier.height(8.dp))
             BoxWithConstraints(
                 Modifier.fillMaxWidth()
-                    .background(Color(0xFF242A38), RoundedCornerShape(12.dp)).padding(8.dp),
+                    .background(Color(0xFF242A38), RoundedCornerShape(12.dp)).padding(8.dp)
+                    .pointerInput(glowMaskMode) {
+                        if (glowMaskMode) {
+                            awaitEachGesture {
+                                awaitFirstDown(requireUnconsumed = false)
+                                do {
+                                    val event = awaitPointerEvent()
+                                    if (event.changes.count { it.pressed } >= 2) {
+                                        val zoomChange = event.calculateZoom()
+                                        val panChange = event.calculatePan()
+                                        glowMaskZoom = (glowMaskZoom * zoomChange).coerceIn(1f, 6f)
+                                        // Gesture handling lives on the fixed viewport, not the
+                                        // transformed canvas, so panning remains possible at its edges.
+                                        glowMaskPanX += panChange.x
+                                        glowMaskPanY += panChange.y
+                                        event.changes.forEach { change ->
+                                            if (change.pressed) change.consume()
+                                        }
+                                    }
+                                } while (event.changes.any { it.pressed })
+                            }
+                        }
+                    },
                 contentAlignment = Alignment.Center
             ) {
                 val canvasRatio = project.format.width.toFloat() / project.format.height.toFloat()
@@ -946,27 +1002,6 @@ fun ProjectEditorScreen(project: StudioProject, repository: ProjectRepository, o
                             translationY = if (glowMaskMode) glowMaskPanY else (0.5f - cameraTransform.centerY) * canvasSize.height * zoom
                             rotationZ = if (glowMaskMode) 0f else cameraTransform.rotation
                             transformOrigin = androidx.compose.ui.graphics.TransformOrigin.Center
-                        }
-                        .pointerInput(glowMaskMode) {
-                            if (glowMaskMode) {
-                                // One finger paints. Two or more fingers pan and zoom.
-                                awaitEachGesture {
-                                    awaitFirstDown(requireUnconsumed = false)
-                                    do {
-                                        val event = awaitPointerEvent()
-                                        if (event.changes.count { it.pressed } >= 2) {
-                                            val zoomChange = event.calculateZoom()
-                                            val panChange = event.calculatePan()
-                                            glowMaskZoom = (glowMaskZoom * zoomChange).coerceIn(1f, 6f)
-                                            glowMaskPanX += panChange.x
-                                            glowMaskPanY += panChange.y
-                                            event.changes.forEach { change ->
-                                                if (change.pressed) change.consume()
-                                            }
-                                        }
-                                    } while (event.changes.any { it.pressed })
-                                }
-                            }
                         }
                         .pointerInput(currentFrame?.id, objectMode, canvasSize, visibleLayerIds, unlockedLayerIds, rigJoints) {
                             if (objectMode && !isPlaying && !glowMaskMode) {
@@ -999,14 +1034,9 @@ fun ProjectEditorScreen(project: StudioProject, repository: ProjectRepository, o
                                                         if (selectedMask == null) {
                                                             error = "Не удалось выделить область. Попробуй нажать на более однородный участок или используй ручную кисть."
                                                         } else {
-                                                            val updated = maskTarget.copy(
-                                                                glowMask = listOf(maskTarget.glowMask, selectedMask)
-                                                                    .filter { it.isNotBlank() }.joinToString("|")
-                                                            )
-                                                            imagePreviews = imagePreviews.mapValues { (_, images) ->
-                                                                images.map { if (it.id == updated.id) updated else it }
-                                                            }
-                                                            persistGlow(updated)
+                                                            val newMask = listOf(maskTarget.glowMask, selectedMask)
+                                                                .filter { it.isNotBlank() }.joinToString("|")
+                                                            updateGlowMask(maskTarget, newMask)
                                                         }
                                                         glowAutoSelectBusy = false
                                                     }
@@ -1028,13 +1058,8 @@ fun ProjectEditorScreen(project: StudioProject, repository: ProjectRepository, o
                                                 if (glowMaskDraft.size > 1) {
                                                     val stroke = glowMaskBrush.toString() + "@" +
                                                         glowMaskDraft.joinToString(";") { it.x.toString() + "," + it.y.toString() }
-                                                    val updated = maskTarget.copy(
-                                                        glowMask = listOf(maskTarget.glowMask, stroke).filter { it.isNotBlank() }.joinToString("|")
-                                                    )
-                                                    imagePreviews = imagePreviews.mapValues { (_, images) ->
-                                                        images.map { if (it.id == updated.id) updated else it }
-                                                    }
-                                                    persistGlow(updated)
+                                                    val newMask = listOf(maskTarget.glowMask, stroke).filter { it.isNotBlank() }.joinToString("|")
+                                                    updateGlowMask(maskTarget, newMask)
                                                 }
                                                 glowMaskDraft = emptyList()
                                             },
@@ -1410,10 +1435,14 @@ fun ProjectEditorScreen(project: StudioProject, repository: ProjectRepository, o
                                     glowMaskPanX = 0f; glowMaskPanY = 0f
                                 }
                             }) { Text(if (glowMaskMode) "Готово" else "Выделить вручную") }
+                            TextButton(onClick = { restoreGlowMask(selectedImage, undo = true) },
+                                enabled = glowMaskUndo[selectedImage.id].orEmpty().isNotEmpty()) { Text("Отменить") }
+                            TextButton(onClick = { restoreGlowMask(selectedImage, undo = false) },
+                                enabled = glowMaskRedo[selectedImage.id].orEmpty().isNotEmpty()) { Text("Повторить") }
                             TextButton(onClick = {
-                                changeSelectedGlow({ it.copy(glowMask = "") }, persist = true)
+                                updateGlowMask(selectedImage, "")
                                 glowMaskDraft = emptyList()
-                            }, enabled = selectedImage.glowMask.isNotBlank()) { Text("Очистить") }
+                            }, enabled = selectedImage.glowMask.isNotBlank()) { Text("Очистить всё") }
                         }
                         if (glowMaskMode) {
                             Text(if (glowAutoSelectMode) "Нажми на участок изображения — приложение выделит связанную область похожего цвета." else if (glowContourMode) "Отмечай касаниями углы стекла, затем нажми «Замкнуть контур». Для точности увеличь изображение." else "Кистью выделяй область свечения. Двумя пальцами увеличивай и перемещай изображение.",
@@ -1430,9 +1459,8 @@ fun ProjectEditorScreen(project: StudioProject, repository: ProjectRepository, o
                                         val target = selectedImage
                                         if (target != null && glowMaskDraft.size >= 3) {
                                             val polygon = "0@" + glowMaskDraft.joinToString(";") { it.x.toString() + "," + it.y.toString() }
-                                            val updated = target.copy(glowMask = listOf(target.glowMask, polygon).filter { it.isNotBlank() }.joinToString("|"))
-                                            imagePreviews = imagePreviews.mapValues { (_, images) -> images.map { if (it.id == updated.id) updated else it } }
-                                            persistGlow(updated)
+                                            val newMask = listOf(target.glowMask, polygon).filter { it.isNotBlank() }.joinToString("|")
+                                            updateGlowMask(target, newMask)
                                             glowMaskDraft = emptyList()
                                         } else error = "Для контура нужно отметить минимум три точки"
                                     }, enabled = glowMaskDraft.size >= 3) { Text("Замкнуть (${glowMaskDraft.size})") }
