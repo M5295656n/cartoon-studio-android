@@ -108,7 +108,9 @@ private fun parseGlowMask(encoded: String): List<Pair<Float, List<NormalizedPoin
 
 private fun createGlowPreview(path: String, color: Long, radiusFraction: Float, glowMask: String): Bitmap? {
     var source: Bitmap? = null
+    var maskBitmap: Bitmap? = null
     var output: Bitmap? = null
+    var alphaMask: Bitmap? = null
     return try {
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         BitmapFactory.decodeFile(path, bounds)
@@ -117,55 +119,79 @@ private fun createGlowPreview(path: String, color: Long, radiusFraction: Float, 
         while (bounds.outWidth / sampleSize > 512 || bounds.outHeight / sampleSize > 512) {
             sampleSize *= 2
         }
-        source = BitmapFactory.decodeFile(path, BitmapFactory.Options().apply {
+        val decodedSource = BitmapFactory.decodeFile(path, BitmapFactory.Options().apply {
             inSampleSize = sampleSize
             inPreferredConfig = Bitmap.Config.ARGB_8888
         }) ?: return null
-        if (source.width <= 0 || source.height <= 0) return null
+        source = decodedSource
+        if (decodedSource.width <= 0 || decodedSource.height <= 0) return null
 
-        val radius = (minOf(source.width, source.height) * radiusFraction).coerceIn(3f, 64f)
-        val paddingX = (source.width * 0.20f).toInt().coerceAtLeast(4)
-        val paddingY = (source.height * 0.20f).toInt().coerceAtLeast(4)
+        val shortSide = minOf(decodedSource.width, decodedSource.height).toFloat()
+        val blurRadius = (shortSide * radiusFraction).coerceIn(1f, 96f)
+        val paddingX = (decodedSource.width * 0.20f).toInt().coerceAtLeast(4)
+        val paddingY = (decodedSource.height * 0.20f).toInt().coerceAtLeast(4)
         output = Bitmap.createBitmap(
-            source.width + paddingX * 2,
-            source.height + paddingY * 2,
+            decodedSource.width + paddingX * 2,
+            decodedSource.height + paddingY * 2,
             Bitmap.Config.ARGB_8888
         )
-        val canvas = AndroidCanvas(output)
+        val outputCanvas = AndroidCanvas(output)
         val maskStrokes = parseGlowMask(glowMask)
 
         if (maskStrokes.isNotEmpty()) {
-            // Optional precision mode: glow only the strokes/areas selected by the user.
+            // Build the same white alpha mask used by the video exporter.
+            // The user-painted strokes define the glowing region; the source
+            // image alpha is deliberately not mixed into this precision mask.
+            maskBitmap = Bitmap.createBitmap(
+                decodedSource.width, decodedSource.height, Bitmap.Config.ALPHA_8
+            )
+            val maskCanvas = AndroidCanvas(maskBitmap)
+            val maskPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = android.graphics.Color.WHITE
+                style = Paint.Style.STROKE
+                strokeCap = Paint.Cap.ROUND
+                strokeJoin = Paint.Join.ROUND
+            }
             maskStrokes.forEach { (brushFraction, points) ->
                 val maskPath = android.graphics.Path()
                 points.forEachIndexed { index, point ->
-                    val x = paddingX + point.x * source.width
-                    val y = paddingY + point.y * source.height
+                    val x = point.x * decodedSource.width
+                    val y = point.y * decodedSource.height
                     if (index == 0) maskPath.moveTo(x, y) else maskPath.lineTo(x, y)
                 }
-                val maskPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                    this.color = color.toInt()
-                    style = Paint.Style.STROKE
-                    strokeCap = Paint.Cap.ROUND
-                    strokeJoin = Paint.Join.ROUND
-                    strokeWidth = (minOf(source.width, source.height) * brushFraction).coerceAtLeast(3f)
-                    maskFilter = BlurMaskFilter(radius, BlurMaskFilter.Blur.NORMAL)
-                }
-                canvas.drawPath(maskPath, maskPaint)
+                maskPaint.strokeWidth = (brushFraction * shortSide).coerceAtLeast(1f)
+                maskCanvas.drawPath(maskPath, maskPaint)
             }
+            val blurPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                maskFilter = BlurMaskFilter(blurRadius, BlurMaskFilter.Blur.NORMAL)
+            }
+            val offset = IntArray(2)
+            alphaMask = maskBitmap.extractAlpha(blurPaint, offset)
+            val colorPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply {
+                colorFilter = PorterDuffColorFilter(color.toInt(), PorterDuff.Mode.SRC_IN)
+            }
+            outputCanvas.drawBitmap(
+                alphaMask,
+                (paddingX + offset[0]).toFloat(),
+                (paddingY + offset[1]).toFloat(),
+                colorPaint
+            )
         } else {
-            // Default mode: blur the imported image's own alpha silhouette.
-            // Transparent PNGs glow around the actual object without requiring a hand-drawn mask.
-            val alphaMask = source.extractAlpha()
-            try {
-                val glowPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply {
-                    colorFilter = PorterDuffColorFilter(color.toInt(), PorterDuff.Mode.SRC_IN)
-                    maskFilter = BlurMaskFilter(radius, BlurMaskFilter.Blur.NORMAL)
-                }
-                canvas.drawBitmap(alphaMask, paddingX.toFloat(), paddingY.toFloat(), glowPaint)
-            } finally {
-                alphaMask.recycle()
+            // No custom mask: retain the original full-object glow behavior.
+            val blurPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                maskFilter = BlurMaskFilter(blurRadius, BlurMaskFilter.Blur.NORMAL)
             }
+            val offset = IntArray(2)
+            alphaMask = decodedSource.extractAlpha(blurPaint, offset)
+            val colorPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply {
+                colorFilter = PorterDuffColorFilter(color.toInt(), PorterDuff.Mode.SRC_IN)
+            }
+            outputCanvas.drawBitmap(
+                alphaMask,
+                (paddingX + offset[0]).toFloat(),
+                (paddingY + offset[1]).toFloat(),
+                colorPaint
+            )
         }
         output
     } catch (_: OutOfMemoryError) {
@@ -175,10 +201,11 @@ private fun createGlowPreview(path: String, color: Long, radiusFraction: Float, 
         output?.takeUnless { it.isRecycled }?.recycle()
         null
     } finally {
+        alphaMask?.takeUnless { it.isRecycled }?.recycle()
+        maskBitmap?.takeUnless { it.isRecycled }?.recycle()
         source?.takeUnless { it.isRecycled }?.recycle()
     }
 }
-
 /**
  * Selects a connected region of similar colors around a tap.
  * The source is reduced to at most 512px on its longest side; the resulting
@@ -823,7 +850,7 @@ fun ProjectEditorScreen(project: StudioProject, repository: ProjectRepository, o
                                 }
                             }
                         }
-                        .pointerInput(currentFrame?.id, selectedLayerId, brushColor, canvasSize, isPlaying, objectMode, glowMaskMode, selectedImageId, glowMaskBrush, layers, rigJoints) {
+                        .pointerInput(currentFrame?.id, selectedLayerId, brushColor, canvasSize, isPlaying, objectMode, glowMaskMode, selectedImageId, selectedImage?.glowMask, glowMaskBrush, layers, rigJoints) {
                             if (!isPlaying) {
                                 if (glowMaskMode && objectMode) {
                                     val maskTarget = selectedImage
