@@ -281,9 +281,10 @@ class SceneVideoExporter(private val context: Context) {
                             sourceAlphaPaint.xfermode = null
 
                             listOf(
-                                (blurRadius * 2.8f).coerceIn(2f, 96f) to 85f,
-                                (blurRadius * 1.65f).coerceIn(2f, 96f) to 125f,
-                                (blurRadius * 0.85f).coerceIn(1f, 96f) to 175f
+                                (blurRadius * 3.2f).coerceIn(2f, 128f) to 90f,
+                                (blurRadius * 2.2f).coerceIn(2f, 128f) to 135f,
+                                (blurRadius * 1.4f).coerceIn(2f, 112f) to 180f,
+                                (blurRadius * 0.75f).coerceIn(1f, 96f) to 220f
                             ).forEach { (layerRadius, layerAlpha) ->
                                 val layerOffset = IntArray(2)
                                 val layer = maskBitmap.extractAlpha(Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -365,8 +366,9 @@ class SceneVideoExporter(private val context: Context) {
                         maskCanvas.drawBitmap(source, 0f, 0f, alphaPaint)
                         alphaPaint.xfermode = null
                         listOf(
-                            (blurRadius * 1.65f).coerceIn(2f, 96f) to 75f,
-                            (blurRadius * 0.85f).coerceIn(1f, 96f) to 120f
+                            (blurRadius * 2.0f).coerceIn(2f, 128f) to 100f,
+                            (blurRadius * 1.2f).coerceIn(2f, 112f) to 160f,
+                            (blurRadius * 0.65f).coerceIn(1f, 96f) to 220f
                         ).forEach { (layerRadius, layerAlpha) ->
                             val offset = IntArray(2)
                             val layer = maskBitmap.extractAlpha(Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -387,13 +389,13 @@ class SceneVideoExporter(private val context: Context) {
                             }
                         }
                         val corePaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply {
-                            alpha = (image.glowIntensity.coerceIn(0f, 1f) * 150f).toInt()
+                            alpha = (image.glowIntensity.coerceIn(0f, 1f) * 200f).toInt()
                             color = image.glowColor.toInt()
                         }
                         canvas.drawBitmap(maskBitmap, null,
                             RectF(image.x, image.y, image.x + image.width, image.y + image.height), corePaint)
                         val hotCorePaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply {
-                            alpha = (image.glowIntensity.coerceIn(0f, 1f) * 65f).toInt()
+                            alpha = (image.glowIntensity.coerceIn(0f, 1f) * 105f).toInt()
                             color = android.graphics.Color.WHITE
                         }
                         canvas.drawBitmap(maskBitmap, null,
