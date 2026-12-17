@@ -226,9 +226,31 @@ class SceneVideoExporter(private val context: Context) {
                 val cy = image.y + image.height / 2f
                 canvas.save()
                 canvas.rotate(image.rotation, cx, cy)
-                // The glow source is the user-authored vector mask, never the full image alpha.
-                // An empty mask intentionally produces no glow instead of lighting the whole scene.
-                if (image.glowEnabled && image.glowIntensity > 0f && image.glowMask.isNotBlank()) {
+                // A custom mask limits glow to the user's painted strokes. Without a mask,
+                // preserve the original full-object alpha glow behavior.
+                if (image.glowEnabled && image.glowIntensity > 0f) {
+                    if (image.glowMask.isBlank()) {
+                        val blurRadius = (min(source.width, source.height) * image.glowRadius).coerceIn(1f, 96f)
+                        val offset = IntArray(2)
+                        val alphaMask = source.extractAlpha(
+                            Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                                maskFilter = BlurMaskFilter(blurRadius, BlurMaskFilter.Blur.NORMAL)
+                            }, offset
+                        )
+                        try {
+                            val glowPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply {
+                                alpha = (image.opacity.coerceIn(0f, 1f) * image.glowIntensity.coerceIn(0f, 1f) * 255f).toInt()
+                                color = image.glowColor.toInt()
+                            }
+                            val left = image.x + offset[0].toFloat() / source.width * image.width
+                            val top = image.y + offset[1].toFloat() / source.height * image.height
+                            val right = left + alphaMask.width.toFloat() / source.width * image.width
+                            val bottom = top + alphaMask.height.toFloat() / source.height * image.height
+                            canvas.drawBitmap(alphaMask, null, RectF(left, top, right, bottom), glowPaint)
+                        } finally {
+                            alphaMask.recycle()
+                        }
+                    } else {
                     val maskBitmap = Bitmap.createBitmap(source.width, source.height, Bitmap.Config.ALPHA_8)
                     try {
                         val maskCanvas = Canvas(maskBitmap)
@@ -274,7 +296,7 @@ class SceneVideoExporter(private val context: Context) {
                         try {
                             val glowPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply {
                                 alpha = (image.opacity.coerceIn(0f, 1f) * image.glowIntensity.coerceIn(0f, 1f) * 255f).toInt()
-                                colorFilter = PorterDuffColorFilter(image.glowColor.toInt(), PorterDuff.Mode.SRC_IN)
+                                color = image.glowColor.toInt()
                             }
                             val left = image.x + offset[0].toFloat() / source.width * image.width
                             val top = image.y + offset[1].toFloat() / source.height * image.height
@@ -286,6 +308,7 @@ class SceneVideoExporter(private val context: Context) {
                         }
                     } finally {
                         maskBitmap.recycle()
+                    }
                     }
                 }
                 val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply {
