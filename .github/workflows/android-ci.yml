@@ -30,8 +30,9 @@ jobs:
         with:
           gradle-version: '8.9'
 
+      # Same-repository pull requests can use repository Actions secrets.
+      # Verify the permanent certificate before producing an installable APK.
       - name: Prepare release signing key
-        if: github.event_name != 'pull_request'
         shell: bash
         env:
           ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
@@ -52,14 +53,13 @@ jobs:
           echo "Release signing certificate verified."
 
       - name: Build signed release APK
-        if: github.event_name != 'pull_request'
         env:
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
         run: gradle --no-daemon assembleRelease
 
-      - name: Build debug APK for pull requests
+      - name: Build diagnostic debug APK for pull requests
         if: github.event_name == 'pull_request'
         run: gradle --no-daemon assembleDebug
 
@@ -67,10 +67,9 @@ jobs:
         run: gradle --no-daemon testDebugUnitTest
 
       - name: Upload signed release APK
-        if: github.event_name != 'pull_request'
         uses: actions/upload-artifact@v4
         with:
-          name: cartoon-studio-release-v1.5.29
+          name: cartoon-studio-release-v1.5.32
           path: app/build/outputs/apk/release/*.apk
           if-no-files-found: error
 
@@ -78,6 +77,6 @@ jobs:
         if: github.event_name == 'pull_request'
         uses: actions/upload-artifact@v4
         with:
-          name: cartoon-studio-debug-v1.5.29
+          name: cartoon-studio-debug-v1.5.32
           path: app/build/outputs/apk/debug/*.apk
           if-no-files-found: error
