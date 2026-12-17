@@ -251,7 +251,7 @@ class SceneVideoExporter(private val context: Context) {
                             alphaMask.recycle()
                         }
                     } else {
-                    val maskBitmap = Bitmap.createBitmap(source.width, source.height, Bitmap.Config.ALPHA_8)
+                    val maskBitmap = Bitmap.createBitmap(source.width, source.height, Bitmap.Config.ARGB_8888)
                     try {
                         val maskCanvas = Canvas(maskBitmap)
                         val maskPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -284,6 +284,13 @@ class SceneVideoExporter(private val context: Context) {
                                 }
                             }
                         }
+                        // Keep only brush-selected pixels that actually belong to the source alpha.
+                        val sourceAlphaPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply {
+                            xfermode = android.graphics.PorterDuffXfermode(android.graphics.PorterDuff.Mode.DST_IN)
+                        }
+                        maskCanvas.drawBitmap(source, 0f, 0f, sourceAlphaPaint)
+                        sourceAlphaPaint.xfermode = null
+
                         val sourceShortSide = min(source.width, source.height).toFloat()
                         val blurRadius = (sourceShortSide * image.glowRadius).coerceIn(1f, 96f)
                         val offset = IntArray(2)
@@ -295,7 +302,7 @@ class SceneVideoExporter(private val context: Context) {
                         )
                         try {
                             val glowPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply {
-                                alpha = (image.opacity.coerceIn(0f, 1f) * image.glowIntensity.coerceIn(0f, 1f) * 255f).toInt()
+                                alpha = (image.glowIntensity.coerceIn(0f, 1f) * 255f).toInt()
                                 color = image.glowColor.toInt()
                             }
                             val left = image.x + offset[0].toFloat() / source.width * image.width
