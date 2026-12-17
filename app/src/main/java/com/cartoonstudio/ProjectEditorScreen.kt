@@ -168,7 +168,9 @@ private fun createGlowPreview(path: String, color: Long, radiusFraction: Float, 
             val offset = IntArray(2)
             alphaMask = maskBitmap.extractAlpha(blurPaint, offset)
             val colorPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply {
-                colorFilter = PorterDuffColorFilter(color.toInt(), PorterDuff.Mode.SRC_IN)
+                // ALPHA_8 masks must be tinted through Paint.color. A color filter
+                // can discard the mask alpha on some Android GPU/software paths.
+                color = color.toInt()
             }
             outputCanvas.drawBitmap(
                 alphaMask,
@@ -184,7 +186,9 @@ private fun createGlowPreview(path: String, color: Long, radiusFraction: Float, 
             val offset = IntArray(2)
             alphaMask = decodedSource.extractAlpha(blurPaint, offset)
             val colorPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply {
-                colorFilter = PorterDuffColorFilter(color.toInt(), PorterDuff.Mode.SRC_IN)
+                // ALPHA_8 masks must be tinted through Paint.color. A color filter
+                // can discard the mask alpha on some Android GPU/software paths.
+                color = color.toInt()
             }
             outputCanvas.drawBitmap(
                 alphaMask,
