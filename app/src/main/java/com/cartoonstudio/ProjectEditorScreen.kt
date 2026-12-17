@@ -147,7 +147,7 @@ private fun createGlowPreview(path: String, color: Long, radiusFraction: Float, 
             )
             val maskCanvas = AndroidCanvas(maskBitmap)
             val maskPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = android.graphics.Color.WHITE
+                this.color = android.graphics.Color.WHITE
                 style = Paint.Style.STROKE
                 strokeCap = Paint.Cap.ROUND
                 strokeJoin = Paint.Join.ROUND
