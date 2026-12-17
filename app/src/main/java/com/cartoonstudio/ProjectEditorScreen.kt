@@ -467,6 +467,8 @@ fun ProjectEditorScreen(project: StudioProject, repository: ProjectRepository, o
     var glowMaskOverlays by remember { mutableStateOf<Map<String, ImageBitmap>>(emptyMap()) }
     var glowMaskMode by rememberSaveable { mutableStateOf(false) }
     var glowContourMode by rememberSaveable { mutableStateOf(false) }
+    var glowContourDragPreview by remember { mutableStateOf<List<NormalizedPoint>?>(null) }
+    var glowContourDragSegment by remember { mutableIntStateOf(-1) }
     var glowMaskDraft by rememberSaveable(stateSaver = listSaver<List<NormalizedPoint>, Float>(save = { points -> points.flatMap { listOf(it.x, it.y) } }, restore = { values -> values.chunked(2).mapNotNull { pair -> if (pair.size == 2) NormalizedPoint(pair[0], pair[1]) else null } })) { mutableStateOf(emptyList()) }
     var glowMaskUndo by remember { mutableStateOf<Map<String, List<String>>>(emptyMap()) }
     var glowMaskRedo by remember { mutableStateOf<Map<String, List<String>>>(emptyMap()) }
@@ -1045,6 +1047,9 @@ fun ProjectEditorScreen(project: StudioProject, repository: ProjectRepository, o
                                         } else if (glowContourMode) {
                                             awaitEachGesture {
                                                 val down = awaitFirstDown(requireUnconsumed = false)
+                                                down.consume()
+                                                glowContourDragPreview = null
+                                                glowContourDragSegment = -1
                                                 val start = down.position
                                                 val startLocal = maskLocalPoint(maskTarget, start)
                                                 val rawSegments = maskTarget.glowMask.split("|").toMutableList()
@@ -1075,6 +1080,10 @@ fun ProjectEditorScreen(project: StudioProject, repository: ProjectRepository, o
                                                     parseGlowMask(rawSegments[nearestSegment]).firstOrNull { it.first == 0f }?.second.orEmpty()
                                                 } else emptyList()
                                                 val editedPoints = originalContour.toMutableList()
+                                                if (nearestSegment >= 0) {
+                                                    glowContourDragSegment = nearestSegment
+                                                    glowContourDragPreview = originalContour
+                                                }
                                                 var draggingVertex = false
                                                 var movedAwayFromTap = false
                                                 do {
@@ -1088,7 +1097,10 @@ fun ProjectEditorScreen(project: StudioProject, repository: ProjectRepository, o
                                                         if (nearestSegment < 0 && moved > viewConfiguration.touchSlop) movedAwayFromTap = true
                                                         if (draggingVertex) {
                                                             maskLocalPoint(maskTarget, change.position)?.let { point ->
-                                                                if (nearestVertex in editedPoints.indices) editedPoints[nearestVertex] = point
+                                                                if (nearestVertex in editedPoints.indices) {
+                                                                    editedPoints[nearestVertex] = point
+                                                                    glowContourDragPreview = editedPoints.toList()
+                                                                }
                                                             }
                                                             change.consume()
                                                         }
@@ -1102,6 +1114,8 @@ fun ProjectEditorScreen(project: StudioProject, repository: ProjectRepository, o
                                                 } else if (nearestSegment < 0 && !movedAwayFromTap) {
                                                     startLocal?.let { point -> glowMaskDraft = glowMaskDraft + point }
                                                 }
+                                                glowContourDragPreview = null
+                                                glowContourDragSegment = -1
                                             }
                                         } else detectDragGestures(
                                             onDragStart = { start ->
@@ -1274,10 +1288,34 @@ fun ProjectEditorScreen(project: StudioProject, repository: ProjectRepository, o
                                             style = Stroke(width = (minOf(width, height) * brushFraction).coerceAtLeast(2f), cap = StrokeCap.Round))
                                     }
                                     if (glowContourMode) {
-                                        parseGlowMask(image.glowMask).filter { it.first == 0f }.forEach { (_, contourPoints) ->
-                                            contourPoints.forEach { point ->
-                                                drawCircle(Color.White, radius = 7f, center = Offset(left + point.x * width, top + point.y * height))
-                                                drawCircle(Color(0xFFFF4081), radius = 4f, center = Offset(left + point.x * width, top + point.y * height))
+                                        parseGlowMask(image.glowMask).forEachIndexed { segmentIndex, segment ->
+                                            if (segment.first == 0f) {
+                                                val contourPoints = if (glowContourDragSegment == segmentIndex) {
+                                                    glowContourDragPreview ?: segment.second
+                                                } else segment.second
+                                                val contourPath = Path()
+                                                contourPoints.forEachIndexed { index, point ->
+                                                    val vertex = Offset(left + point.x * width, top + point.y * height)
+                                                    if (index == 0) contourPath.moveTo(vertex.x, vertex.y) else contourPath.lineTo(vertex.x, vertex.y)
+                                                }
+                                                contourPath.close()
+                                                drawPath(contourPath, Color(0xFFFF4081).copy(alpha = 0.9f),
+                                                    style = Stroke(width = 3.dp.toPx()))
+                                                contourPoints.forEachIndexed { vertexIndex, point ->
+                                                    val center = Offset(left + point.x * width, top + point.y * height)
+                                                    val isMoving = glowContourDragSegment == segmentIndex &&
+                                                        glowContourDragPreview != null &&
+                                                        glowContourDragPreview?.getOrNull(vertexIndex) != segment.second.getOrNull(vertexIndex)
+                                                    if (isMoving) {
+                                                        drawCircle(Color(0xFF00E5FF).copy(alpha = 0.25f), radius = 22.dp.toPx(), center = center)
+                                                        drawCircle(Color.White, radius = 11.dp.toPx(), center = center)
+                                                        drawCircle(Color(0xFF00B8D4), radius = 7.dp.toPx(), center = center)
+                                                        drawCircle(Color(0xFF102027), radius = 3.dp.toPx(), center = center)
+                                                    } else {
+                                                        drawCircle(Color.White, radius = 9.dp.toPx(), center = center)
+                                                        drawCircle(Color(0xFFFF4081), radius = 5.dp.toPx(), center = center)
+                                                    }
+                                                }
                                             }
                                         }
                                     }
