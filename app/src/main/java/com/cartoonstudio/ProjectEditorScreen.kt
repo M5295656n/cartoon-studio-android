@@ -1043,8 +1043,65 @@ fun ProjectEditorScreen(project: StudioProject, repository: ProjectRepository, o
                                                 }
                                             }
                                         } else if (glowContourMode) {
-                                            detectTapGestures { tap ->
-                                                maskLocalPoint(maskTarget, tap)?.let { point -> glowMaskDraft = glowMaskDraft + point }
+                                            awaitEachGesture {
+                                                val down = awaitFirstDown(requireUnconsumed = false)
+                                                val start = down.position
+                                                val startLocal = maskLocalPoint(maskTarget, start)
+                                                val rawSegments = maskTarget.glowMask.split("|").toMutableList()
+                                                var nearestSegment = -1
+                                                var nearestVertex = -1
+                                                var nearestDistance = Float.MAX_VALUE
+                                                if (startLocal != null && canvasSize.width > 0 && canvasSize.height > 0) {
+                                                    rawSegments.forEachIndexed { segmentIndex, raw ->
+                                                        val contour = parseGlowMask(raw).firstOrNull { it.first == 0f } ?: return@forEachIndexed
+                                                        contour.second.forEachIndexed { vertexIndex, vertex ->
+                                                            val dx = (vertex.x - startLocal.x) * canvasSize.width
+                                                            val dy = (vertex.y - startLocal.y) * canvasSize.height
+                                                            val distance = kotlin.math.sqrt(dx * dx + dy * dy)
+                                                            if (distance < nearestDistance) {
+                                                                nearestDistance = distance
+                                                                nearestSegment = segmentIndex
+                                                                nearestVertex = vertexIndex
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                                val hitRadius = minOf(canvasSize.width, canvasSize.height) * 0.065f
+                                                if (nearestDistance > hitRadius) {
+                                                    nearestSegment = -1
+                                                    nearestVertex = -1
+                                                }
+                                                val originalContour = if (nearestSegment >= 0) {
+                                                    parseGlowMask(rawSegments[nearestSegment]).firstOrNull { it.first == 0f }?.second.orEmpty()
+                                                } else emptyList()
+                                                val editedPoints = originalContour.toMutableList()
+                                                var draggingVertex = false
+                                                var movedAwayFromTap = false
+                                                do {
+                                                    val event = awaitPointerEvent()
+                                                    val change = event.changes.firstOrNull() ?: break
+                                                    if (change.pressed) {
+                                                        val dx = change.position.x - start.x
+                                                        val dy = change.position.y - start.y
+                                                        val moved = kotlin.math.sqrt(dx * dx + dy * dy)
+                                                        if (nearestSegment >= 0 && moved > viewConfiguration.touchSlop) draggingVertex = true
+                                                        if (nearestSegment < 0 && moved > viewConfiguration.touchSlop) movedAwayFromTap = true
+                                                        if (draggingVertex) {
+                                                            maskLocalPoint(maskTarget, change.position)?.let { point ->
+                                                                if (nearestVertex in editedPoints.indices) editedPoints[nearestVertex] = point
+                                                            }
+                                                            change.consume()
+                                                        }
+                                                    }
+                                                } while (event.changes.any { it.pressed })
+                                                if (draggingVertex && nearestSegment in rawSegments.indices && editedPoints.size >= 3) {
+                                                    rawSegments[nearestSegment] = "0@" + editedPoints.joinToString(";") {
+                                                        it.x.toString() + "," + it.y.toString()
+                                                    }
+                                                    updateGlowMask(maskTarget, rawSegments.joinToString("|"))
+                                                } else if (nearestSegment < 0 && !movedAwayFromTap) {
+                                                    startLocal?.let { point -> glowMaskDraft = glowMaskDraft + point }
+                                                }
                                             }
                                         } else detectDragGestures(
                                             onDragStart = { start ->
@@ -1215,6 +1272,14 @@ fun ProjectEditorScreen(project: StudioProject, repository: ProjectRepository, o
                                         if (brushFraction == 0f) maskPath.close()
                                         drawPath(maskPath, Color(0xFFFF4081).copy(alpha = 0.72f),
                                             style = Stroke(width = (minOf(width, height) * brushFraction).coerceAtLeast(2f), cap = StrokeCap.Round))
+                                    }
+                                    if (glowContourMode) {
+                                        parseGlowMask(image.glowMask).filter { it.first == 0f }.forEach { (_, contourPoints) ->
+                                            contourPoints.forEach { point ->
+                                                drawCircle(Color.White, radius = 7f, center = Offset(left + point.x * width, top + point.y * height))
+                                                drawCircle(Color(0xFFFF4081), radius = 4f, center = Offset(left + point.x * width, top + point.y * height))
+                                            }
+                                        }
                                     }
                                     if (glowMaskDraft.size > 1) {
                                         val draftPath = Path()
@@ -1410,8 +1475,8 @@ fun ProjectEditorScreen(project: StudioProject, repository: ProjectRepository, o
                     Text("${(selectedImage.opacity * 100).toInt()}%", color = Color.White, fontSize = 12.sp)
                 }
                 Column(
-                    Modifier.fillMaxWidth().background(EditorPanel, RoundedCornerShape(8.dp)).padding(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                    Modifier.fillMaxWidth().background(EditorPanel, RoundedCornerShape(8.dp)).padding(horizontal = 6.dp, vertical = 3.dp),
+                    verticalArrangement = Arrangement.spacedBy(2.dp)
                 ) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text("СВЕЧЕНИЕ", color = Color.White, fontSize = 11.sp, modifier = Modifier.weight(1f))
