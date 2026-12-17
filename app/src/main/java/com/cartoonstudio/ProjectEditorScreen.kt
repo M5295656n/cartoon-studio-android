@@ -55,6 +55,8 @@ import com.cartoonstudio.data.AnimatedObjectTrack
 import com.cartoonstudio.data.CanvasStroke
 import com.cartoonstudio.data.NormalizedPoint
 import com.cartoonstudio.data.ProjectImage
+import com.cartoonstudio.data.fittedGlowMaskImageBounds
+import com.cartoonstudio.data.glowMaskPointFromCanvas
 import com.cartoonstudio.data.ProjectImageTransform
 import com.cartoonstudio.data.ProjectLayer
 import com.cartoonstudio.data.ProjectRepository
@@ -578,17 +580,19 @@ fun ProjectEditorScreen(project: StudioProject, repository: ProjectRepository, o
 
     fun maskLocalPoint(image: ProjectImage, point: Offset): NormalizedPoint? {
         if (image.rigAttachment != null || canvasSize.width <= 0 || canvasSize.height <= 0) return null
-        val centerX = (image.x + image.width / 2f) * canvasSize.width
-        val centerY = (image.y + image.height / 2f) * canvasSize.height
-        val dx = point.x - centerX
-        val dy = point.y - centerY
-        val radians = Math.toRadians(-image.rotation.toDouble())
-        val localX = centerX + dx * kotlin.math.cos(radians).toFloat() - dy * kotlin.math.sin(radians).toFloat()
-        val localY = centerY + dx * kotlin.math.sin(radians).toFloat() + dy * kotlin.math.cos(radians).toFloat()
-        val x = (localX / canvasSize.width - image.x) / image.width
-        val y = (localY / canvasSize.height - image.y) / image.height
-        if (x !in 0f..1f || y !in 0f..1f) return null
-        return NormalizedPoint(x, y)
+        // Match the exact aspect-fit rectangle used when drawing the bitmap.
+        // The stored object frame can contain letterboxed space that is not part
+        // of the source image; mask coordinates must never include that space.
+        val bitmap = decodedImages[image.id] ?: return null
+        val bounds = fittedGlowMaskImageBounds(
+            boxLeft = image.x * canvasSize.width,
+            boxTop = image.y * canvasSize.height,
+            boxWidth = image.width * canvasSize.width,
+            boxHeight = image.height * canvasSize.height,
+            sourceWidth = bitmap.width,
+            sourceHeight = bitmap.height
+        ) ?: return null
+        return glowMaskPointFromCanvas(point.x, point.y, bounds, image.rotation)
     }
 
     fun changeSelectedImage(transform: (ProjectImage) -> ProjectImage) {
