@@ -339,13 +339,20 @@ class SceneVideoExporter(private val context: Context) {
                                         )
                                     }
                                 }
-                                if (brush in 0.01f..0.25f && points.size >= 2) {
+                                if (brush in 0f..0.25f && points.size >= if (brush == 0f) 3 else 2) {
                                     val path = Path().apply {
                                         moveTo(points.first().x, points.first().y)
                                         points.drop(1).forEach { lineTo(it.x, it.y) }
                                     }
-                                    maskPaint.strokeWidth = brush * sourceShortSide
-                                    maskCanvas.drawPath(path, maskPaint)
+                                    if (brush == 0f) {
+                                        path.close()
+                                        maskPaint.style = Paint.Style.FILL
+                                        maskCanvas.drawPath(path, maskPaint)
+                                        maskPaint.style = Paint.Style.STROKE
+                                    } else {
+                                        maskPaint.strokeWidth = brush * sourceShortSide
+                                        maskCanvas.drawPath(path, maskPaint)
+                                    }
                                 }
                             }
                         }
@@ -362,7 +369,7 @@ class SceneVideoExporter(private val context: Context) {
                         )
                         try {
                             val selectedPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply {
-                                alpha = (image.glowIntensity.coerceIn(0f, 1f) * 255f).toInt()
+                                alpha = (image.glowIntensity.coerceIn(0f, 1f) * 112f).toInt()
                                 color = image.glowColor.toInt()
                             }
                             val left = image.x + offset[0].toFloat() / source.width * image.width
@@ -371,7 +378,7 @@ class SceneVideoExporter(private val context: Context) {
                             val bottom = top + blurred.height.toFloat() / source.height * image.height
                             canvas.drawBitmap(blurred, null, RectF(left, top, right, bottom), selectedPaint)
                             val corePaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply {
-                                alpha = (image.glowIntensity.coerceIn(0f, 1f) * 220f).toInt()
+                                alpha = (image.glowIntensity.coerceIn(0f, 1f) * 42f).toInt()
                                 color = image.glowColor.toInt()
                             }
                             canvas.drawBitmap(maskBitmap, null,
