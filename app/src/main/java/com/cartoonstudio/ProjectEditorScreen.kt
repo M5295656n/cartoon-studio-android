@@ -170,7 +170,7 @@ private fun createGlowPreview(path: String, color: Long, radiusFraction: Float, 
             val colorPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply {
                 // ALPHA_8 masks must be tinted through Paint.color. A color filter
                 // can discard the mask alpha on some Android GPU/software paths.
-                color = color.toInt()
+                this.color = color.toInt()
             }
             outputCanvas.drawBitmap(
                 alphaMask,
@@ -188,7 +188,7 @@ private fun createGlowPreview(path: String, color: Long, radiusFraction: Float, 
             val colorPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply {
                 // ALPHA_8 masks must be tinted through Paint.color. A color filter
                 // can discard the mask alpha on some Android GPU/software paths.
-                color = color.toInt()
+                this.color = color.toInt()
             }
             outputCanvas.drawBitmap(
                 alphaMask,
