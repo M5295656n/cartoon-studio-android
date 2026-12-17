@@ -93,7 +93,7 @@ private fun parseGlowMask(encoded: String): List<Pair<Float, List<NormalizedPoin
     encoded.split("|").mapNotNull { stroke ->
         val parts = stroke.split("@", limit = 2)
         if (parts.size != 2) return@mapNotNull null
-        val brush = parts[0].toFloatOrNull()?.coerceIn(0.01f, 0.25f) ?: return@mapNotNull null
+        val brush = parts[0].toFloatOrNull()?.takeIf { it.isFinite() && it in 0f..0.25f } ?: return@mapNotNull null
         val points = parts[1].split(";").mapNotNull { pair ->
             val xy = pair.split(",")
             if (xy.size != 2) null else {
@@ -103,7 +103,7 @@ private fun parseGlowMask(encoded: String): List<Pair<Float, List<NormalizedPoin
                 else NormalizedPoint(x.coerceIn(0f, 1f), y.coerceIn(0f, 1f))
             }
         }
-        if (points.size < 2) null else brush to points
+        if (points.size < if (brush == 0f) 3 else 2) null else brush to points
     }
 
 private fun createGlowPreview(path: String, color: Long, radiusFraction: Float, glowMask: String): Bitmap? {
@@ -138,27 +138,7 @@ private fun createGlowPreview(path: String, color: Long, radiusFraction: Float, 
         val outputCanvas = AndroidCanvas(output)
         val maskStrokes = parseGlowMask(glowMask)
 
-        // Always draw the normal object halo first. A custom mask adds a second,
-        // localized glow; it must never erase the original halo.
-        val baseBlurPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            maskFilter = BlurMaskFilter(blurRadius, BlurMaskFilter.Blur.NORMAL)
-        }
-        val baseOffset = IntArray(2)
-        val baseAlpha = decodedSource.extractAlpha(baseBlurPaint, baseOffset)
-        try {
-            val baseColorPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply {
-                this.color = color.toInt()
-            }
-            outputCanvas.drawBitmap(
-                baseAlpha,
-                (paddingX + baseOffset[0]).toFloat(),
-                (paddingY + baseOffset[1]).toFloat(),
-                baseColorPaint
-            )
-        } finally {
-            baseAlpha.recycle()
-        }
-
+        // No full-image glow: an empty mask produces a transparent preview.
         if (maskStrokes.isNotEmpty()) {
             // The hand-painted selection creates an additional local halo over
             // the normal object glow. Intersect it with source alpha first.
@@ -179,8 +159,15 @@ private fun createGlowPreview(path: String, color: Long, radiusFraction: Float, 
                     val y = point.y * decodedSource.height
                     if (index == 0) maskPath.moveTo(x, y) else maskPath.lineTo(x, y)
                 }
-                maskPaint.strokeWidth = (brushFraction * shortSide).coerceAtLeast(1f)
-                maskCanvas.drawPath(maskPath, maskPaint)
+                if (brushFraction == 0f) {
+                    maskPath.close()
+                    maskPaint.style = Paint.Style.FILL
+                    maskCanvas.drawPath(maskPath, maskPaint)
+                    maskPaint.style = Paint.Style.STROKE
+                } else {
+                    maskPaint.strokeWidth = (brushFraction * shortSide).coerceAtLeast(1f)
+                    maskCanvas.drawPath(maskPath, maskPaint)
+                }
             }
             val sourceAlphaPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply {
                 xfermode = android.graphics.PorterDuffXfermode(PorterDuff.Mode.DST_IN)
@@ -253,8 +240,15 @@ private fun createGlowMaskOverlay(path: String, color: Long, radiusFraction: Flo
                 val y = point.y * sourceBitmap.height
                 if (index == 0) pathShape.moveTo(x, y) else pathShape.lineTo(x, y)
             }
-            paint.strokeWidth = (brush * shortSide).coerceAtLeast(1f)
-            maskCanvas.drawPath(pathShape, paint)
+            if (brush == 0f) {
+                pathShape.close()
+                paint.style = Paint.Style.FILL
+                maskCanvas.drawPath(pathShape, paint)
+                paint.style = Paint.Style.STROKE
+            } else {
+                paint.strokeWidth = (brush * shortSide).coerceAtLeast(1f)
+                maskCanvas.drawPath(pathShape, paint)
+            }
         }
         val alphaPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply {
             xfermode = android.graphics.PorterDuffXfermode(PorterDuff.Mode.DST_IN)
@@ -274,7 +268,7 @@ private fun createGlowMaskOverlay(path: String, color: Long, radiusFraction: Flo
         val canvas = AndroidCanvas(outputBitmap)
         val glowPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply {
             this.color = color.toInt()
-            alpha = 235
+            alpha = 112
         }
         canvas.drawBitmap(
             blurredBitmap, (paddingX + blurOffset[0]).toFloat(),
@@ -282,7 +276,7 @@ private fun createGlowMaskOverlay(path: String, color: Long, radiusFraction: Flo
         )
         val corePaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply {
             this.color = color.toInt()
-            alpha = 175
+            alpha = 42
         }
         canvas.drawBitmap(maskBitmap, paddingX.toFloat(), paddingY.toFloat(), corePaint)
         outputToRecycle = null
