@@ -226,32 +226,10 @@ class SceneVideoExporter(private val context: Context) {
                 val cy = image.y + image.height / 2f
                 canvas.save()
                 canvas.rotate(image.rotation, cx, cy)
-                // The normal object halo is always preserved. A custom mask adds
-                // a second, localized halo instead of replacing the base glow.
-                if (image.glowEnabled && image.glowIntensity > 0f) {
+                // No mask means no glow. Only explicitly selected pixels emit light.
+                if (image.glowEnabled && image.glowIntensity > 0f && image.glowMask.isNotBlank()) {
                     val sourceShortSide = min(source.width, source.height).toFloat()
                     val blurRadius = (sourceShortSide * image.glowRadius).coerceIn(1f, 96f)
-
-                    val baseOffset = IntArray(2)
-                    val baseAlpha = source.extractAlpha(
-                        Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                            maskFilter = BlurMaskFilter(blurRadius, BlurMaskFilter.Blur.NORMAL)
-                        },
-                        baseOffset
-                    )
-                    try {
-                        val baseGlowPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply {
-                            alpha = (image.glowIntensity.coerceIn(0f, 1f) * 255f).toInt()
-                            color = image.glowColor.toInt()
-                        }
-                        val left = image.x + baseOffset[0].toFloat() / source.width * image.width
-                        val top = image.y + baseOffset[1].toFloat() / source.height * image.height
-                        val right = left + baseAlpha.width.toFloat() / source.width * image.width
-                        val bottom = top + baseAlpha.height.toFloat() / source.height * image.height
-                        canvas.drawBitmap(baseAlpha, null, RectF(left, top, right, bottom), baseGlowPaint)
-                    } finally {
-                        baseAlpha.recycle()
-                    }
 
                     if (image.glowMask.isNotBlank()) {
                         val maskBitmap = Bitmap.createBitmap(source.width, source.height, Bitmap.Config.ARGB_8888)
@@ -279,13 +257,20 @@ class SceneVideoExporter(private val context: Context) {
                                             )
                                         }
                                     }
-                                    if (brush in 0.01f..0.25f && points.size >= 2) {
+                                    if (brush in 0f..0.25f && points.size >= if (brush == 0f) 3 else 2) {
                                         val path = Path().apply {
                                             moveTo(points.first().x, points.first().y)
                                             points.drop(1).forEach { lineTo(it.x, it.y) }
                                         }
-                                        maskPaint.strokeWidth = brush * sourceShortSide
-                                        maskCanvas.drawPath(path, maskPaint)
+                                        if (brush == 0f) {
+                                            path.close()
+                                            maskPaint.style = Paint.Style.FILL
+                                            maskCanvas.drawPath(path, maskPaint)
+                                            maskPaint.style = Paint.Style.STROKE
+                                        } else {
+                                            maskPaint.strokeWidth = brush * sourceShortSide
+                                            maskCanvas.drawPath(path, maskPaint)
+                                        }
                                     }
                                 }
                             }
@@ -304,7 +289,7 @@ class SceneVideoExporter(private val context: Context) {
                             )
                             try {
                                 val selectedGlowPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply {
-                                    alpha = (image.glowIntensity.coerceIn(0f, 1f) * 255f).toInt()
+                                    alpha = (image.glowIntensity.coerceIn(0f, 1f) * 112f).toInt()
                                     color = image.glowColor.toInt()
                                 }
                                 val left = image.x + selectedOffset[0].toFloat() / source.width * image.width
