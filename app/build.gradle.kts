@@ -17,8 +17,8 @@ android {
         applicationId = "com.cartoonstudio"
         minSdk = 26
         targetSdk = 35
-        versionCode = 63
-        versionName = "1.5.39"
+        versionCode = 64
+        versionName = "1.5.40"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
