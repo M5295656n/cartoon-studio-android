@@ -128,8 +128,8 @@ private fun createGlowPreview(path: String, color: Long, radiusFraction: Float, 
 
         val shortSide = minOf(decodedSource.width, decodedSource.height).toFloat()
         val blurRadius = (shortSide * radiusFraction).coerceIn(1f, 96f)
-        val paddingX = (decodedSource.width * 0.40f).toInt().coerceAtLeast(4)
-        val paddingY = (decodedSource.height * 0.40f).toInt().coerceAtLeast(4)
+        val paddingX = (decodedSource.width * 0.55f).toInt().coerceAtLeast(4)
+        val paddingY = (decodedSource.height * 0.55f).toInt().coerceAtLeast(4)
         output = Bitmap.createBitmap(
             decodedSource.width + paddingX * 2,
             decodedSource.height + paddingY * 2,
@@ -177,9 +177,10 @@ private fun createGlowPreview(path: String, color: Long, radiusFraction: Float, 
 
             // Three blur scales create a broad, gradual window-light falloff.
             val haloLayers = listOf(
-                (blurRadius * 2.8f).coerceIn(2f, 96f) to 85,
-                (blurRadius * 1.65f).coerceIn(2f, 96f) to 125,
-                (blurRadius * 0.85f).coerceIn(1f, 96f) to 175
+                (blurRadius * 3.2f).coerceIn(2f, 128f) to 90,
+                (blurRadius * 2.2f).coerceIn(2f, 128f) to 135,
+                (blurRadius * 1.4f).coerceIn(2f, 112f) to 180,
+                (blurRadius * 0.75f).coerceIn(1f, 96f) to 220
             )
             haloLayers.forEach { (layerRadius, layerAlpha) ->
                 val layerOffset = IntArray(2)
@@ -231,8 +232,8 @@ private fun createGlowMaskOverlay(path: String, color: Long, radiusFraction: Flo
         }) ?: return null
         sourceToRecycle = sourceBitmap
         val shortSide = minOf(sourceBitmap.width, sourceBitmap.height).toFloat()
-        val paddingX = (sourceBitmap.width * 0.40f).toInt().coerceAtLeast(4)
-        val paddingY = (sourceBitmap.height * 0.40f).toInt().coerceAtLeast(4)
+        val paddingX = (sourceBitmap.width * 0.55f).toInt().coerceAtLeast(4)
+        val paddingY = (sourceBitmap.height * 0.55f).toInt().coerceAtLeast(4)
         val radius = (shortSide * radiusFraction).coerceIn(1f, 96f)
         val maskBitmap = Bitmap.createBitmap(sourceBitmap.width, sourceBitmap.height, Bitmap.Config.ARGB_8888)
         maskToRecycle = maskBitmap
@@ -273,8 +274,9 @@ private fun createGlowMaskOverlay(path: String, color: Long, radiusFraction: Flo
         val canvas = AndroidCanvas(outputBitmap)
         // Bright selected glass sits above the source so the window reads as a light source.
         listOf(
-            (radius * 1.65f).coerceIn(2f, 96f) to 75,
-            (radius * 0.85f).coerceIn(1f, 96f) to 120
+            (radius * 2.0f).coerceIn(2f, 128f) to 100,
+            (radius * 1.2f).coerceIn(2f, 112f) to 160,
+            (radius * 0.65f).coerceIn(1f, 96f) to 220
         ).forEach { (layerRadius, layerAlpha) ->
             val layerOffset = IntArray(2)
             val layer = maskBitmap.extractAlpha(Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -1148,8 +1150,8 @@ fun ProjectEditorScreen(project: StudioProject, repository: ProjectRepository, o
                                     // Glow preview has 40% transparent padding on each side.
                                     // Use the display size, not the downsampled bitmap dimensions,
                                     // so the halo stays correctly sized for large source images too.
-                                    val padX = width * 0.40f
-                                    val padY = height * 0.40f
+                                    val padX = width * 0.55f
+                                    val padY = height * 0.55f
                                     drawImage(
                                         image = glowBitmap,
                                         dstOffset = IntOffset((left - padX).toInt(), (top - padY).toInt()),
@@ -1167,8 +1169,8 @@ fun ProjectEditorScreen(project: StudioProject, repository: ProjectRepository, o
                                 // Draw the selected-area core and halo above opaque source pixels.
                                 val maskOverlay = if (image.glowEnabled) glowMaskOverlays[glowCacheKey(image)] else null
                                 if (maskOverlay != null) {
-                                    val padX = width * 0.40f
-                                    val padY = height * 0.40f
+                                    val padX = width * 0.55f
+                                    val padY = height * 0.55f
                                     drawImage(
                                         image = maskOverlay,
                                         dstOffset = IntOffset((left - padX).toInt(), (top - padY).toInt()),
