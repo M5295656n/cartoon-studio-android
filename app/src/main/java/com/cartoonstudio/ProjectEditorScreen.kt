@@ -1140,11 +1140,11 @@ fun ProjectEditorScreen(project: StudioProject, repository: ProjectRepository, o
                             val drawPart: DrawScope.() -> Unit = {
                                 val glowBitmap = if (image.glowEnabled) glowPreviews[glowCacheKey(image)] else null
                                 if (glowBitmap != null) {
-                                    // Glow preview has 20% transparent padding on each side.
+                                    // Glow preview has 40% transparent padding on each side.
                                     // Use the display size, not the downsampled bitmap dimensions,
                                     // so the halo stays correctly sized for large source images too.
-                                    val padX = width * 0.20f
-                                    val padY = height * 0.20f
+                                    val padX = width * 0.40f
+                                    val padY = height * 0.40f
                                     drawImage(
                                         image = glowBitmap,
                                         dstOffset = IntOffset((left - padX).toInt(), (top - padY).toInt()),
@@ -1162,8 +1162,8 @@ fun ProjectEditorScreen(project: StudioProject, repository: ProjectRepository, o
                                 // Draw the selected-area core and halo above opaque source pixels.
                                 val maskOverlay = if (image.glowEnabled) glowMaskOverlays[glowCacheKey(image)] else null
                                 if (maskOverlay != null) {
-                                    val padX = width * 0.20f
-                                    val padY = height * 0.20f
+                                    val padX = width * 0.40f
+                                    val padY = height * 0.40f
                                     drawImage(
                                         image = maskOverlay,
                                         dstOffset = IntOffset((left - padX).toInt(), (top - padY).toInt()),
