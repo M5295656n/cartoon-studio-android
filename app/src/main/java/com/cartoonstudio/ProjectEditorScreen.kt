@@ -138,9 +138,30 @@ private fun createGlowPreview(path: String, color: Long, radiusFraction: Float, 
         val outputCanvas = AndroidCanvas(output)
         val maskStrokes = parseGlowMask(glowMask)
 
+        // Always draw the normal object halo first. A custom mask adds a second,
+        // localized glow; it must never erase the original halo.
+        val baseBlurPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            maskFilter = BlurMaskFilter(blurRadius, BlurMaskFilter.Blur.NORMAL)
+        }
+        val baseOffset = IntArray(2)
+        val baseAlpha = decodedSource.extractAlpha(baseBlurPaint, baseOffset)
+        try {
+            val baseColorPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply {
+                this.color = color.toInt()
+            }
+            outputCanvas.drawBitmap(
+                baseAlpha,
+                (paddingX + baseOffset[0]).toFloat(),
+                (paddingY + baseOffset[1]).toFloat(),
+                baseColorPaint
+            )
+        } finally {
+            baseAlpha.recycle()
+        }
+
         if (maskStrokes.isNotEmpty()) {
-            // The painted strokes select source pixels; they are not the glow bitmap.
-            // Intersect the brush selection with the source alpha before blurring.
+            // The hand-painted selection creates an additional local halo over
+            // the normal object glow. Intersect it with source alpha first.
             maskBitmap = Bitmap.createBitmap(
                 decodedSource.width, decodedSource.height, Bitmap.Config.ARGB_8888
             )
@@ -167,37 +188,20 @@ private fun createGlowPreview(path: String, color: Long, radiusFraction: Float, 
             maskCanvas.drawBitmap(decodedSource, 0f, 0f, sourceAlphaPaint)
             sourceAlphaPaint.xfermode = null
 
-            val blurPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            val selectedBlurPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                 maskFilter = BlurMaskFilter(blurRadius, BlurMaskFilter.Blur.NORMAL)
             }
-            val offset = IntArray(2)
-            alphaMask = maskBitmap.extractAlpha(blurPaint, offset)
-            val colorPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply {
+            val selectedOffset = IntArray(2)
+            alphaMask = maskBitmap.extractAlpha(selectedBlurPaint, selectedOffset)
+            val selectedColorPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply {
                 this.color = color.toInt()
+                alpha = 255
             }
             outputCanvas.drawBitmap(
                 alphaMask,
-                (paddingX + offset[0]).toFloat(),
-                (paddingY + offset[1]).toFloat(),
-                colorPaint
-            )
-        } else {
-            // No custom mask: retain the original full-object glow behavior.
-            val blurPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                maskFilter = BlurMaskFilter(blurRadius, BlurMaskFilter.Blur.NORMAL)
-            }
-            val offset = IntArray(2)
-            alphaMask = decodedSource.extractAlpha(blurPaint, offset)
-            val colorPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply {
-                // ALPHA_8 masks must be tinted through Paint.color. A color filter
-                // can discard the mask alpha on some Android GPU/software paths.
-                this.color = color.toInt()
-            }
-            outputCanvas.drawBitmap(
-                alphaMask,
-                (paddingX + offset[0]).toFloat(),
-                (paddingY + offset[1]).toFloat(),
-                colorPaint
+                (paddingX + selectedOffset[0]).toFloat(),
+                (paddingY + selectedOffset[1]).toFloat(),
+                selectedColorPaint
             )
         }
         output
