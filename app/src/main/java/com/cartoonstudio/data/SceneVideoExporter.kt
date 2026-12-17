@@ -280,25 +280,28 @@ class SceneVideoExporter(private val context: Context) {
                             maskCanvas.drawBitmap(source, 0f, 0f, sourceAlphaPaint)
                             sourceAlphaPaint.xfermode = null
 
-                            val selectedOffset = IntArray(2)
-                            val selectedAlpha = maskBitmap.extractAlpha(
-                                Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                                    maskFilter = BlurMaskFilter(blurRadius, BlurMaskFilter.Blur.NORMAL)
-                                },
-                                selectedOffset
-                            )
-                            try {
-                                val selectedGlowPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply {
-                                    alpha = (image.glowIntensity.coerceIn(0f, 1f) * 112f).toInt()
-                                    color = image.glowColor.toInt()
+                            listOf(
+                                (blurRadius * 2.8f).coerceIn(2f, 96f) to 38f,
+                                (blurRadius * 1.65f).coerceIn(2f, 96f) to 52f,
+                                (blurRadius * 0.85f).coerceIn(1f, 96f) to 66f
+                            ).forEach { (layerRadius, layerAlpha) ->
+                                val layerOffset = IntArray(2)
+                                val layer = maskBitmap.extractAlpha(Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                                    maskFilter = BlurMaskFilter(layerRadius, BlurMaskFilter.Blur.NORMAL)
+                                }, layerOffset)
+                                try {
+                                    val layerPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply {
+                                        alpha = (image.glowIntensity.coerceIn(0f, 1f) * layerAlpha).toInt()
+                                        color = image.glowColor.toInt()
+                                    }
+                                    val left = image.x + layerOffset[0].toFloat() / source.width * image.width
+                                    val top = image.y + layerOffset[1].toFloat() / source.height * image.height
+                                    val right = left + layer.width.toFloat() / source.width * image.width
+                                    val bottom = top + layer.height.toFloat() / source.height * image.height
+                                    canvas.drawBitmap(layer, null, RectF(left, top, right, bottom), layerPaint)
+                                } finally {
+                                    layer.recycle()
                                 }
-                                val left = image.x + selectedOffset[0].toFloat() / source.width * image.width
-                                val top = image.y + selectedOffset[1].toFloat() / source.height * image.height
-                                val right = left + selectedAlpha.width.toFloat() / source.width * image.width
-                                val bottom = top + selectedAlpha.height.toFloat() / source.height * image.height
-                                canvas.drawBitmap(selectedAlpha, null, RectF(left, top, right, bottom), selectedGlowPaint)
-                            } finally {
-                                selectedAlpha.recycle()
                             }
                         } finally {
                             maskBitmap.recycle()
@@ -361,31 +364,34 @@ class SceneVideoExporter(private val context: Context) {
                         }
                         maskCanvas.drawBitmap(source, 0f, 0f, alphaPaint)
                         alphaPaint.xfermode = null
-                        val offset = IntArray(2)
-                        val blurred = maskBitmap.extractAlpha(
-                            Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                                maskFilter = BlurMaskFilter(blurRadius, BlurMaskFilter.Blur.NORMAL)
-                            }, offset
-                        )
-                        try {
-                            val selectedPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply {
-                                alpha = (image.glowIntensity.coerceIn(0f, 1f) * 112f).toInt()
-                                color = image.glowColor.toInt()
+                        listOf(
+                            (blurRadius * 1.65f).coerceIn(2f, 96f) to 22f,
+                            (blurRadius * 0.85f).coerceIn(1f, 96f) to 34f
+                        ).forEach { (layerRadius, layerAlpha) ->
+                            val offset = IntArray(2)
+                            val layer = maskBitmap.extractAlpha(Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                                maskFilter = BlurMaskFilter(layerRadius, BlurMaskFilter.Blur.NORMAL)
+                            }, offset)
+                            try {
+                                val layerPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply {
+                                    alpha = (image.glowIntensity.coerceIn(0f, 1f) * layerAlpha).toInt()
+                                    color = image.glowColor.toInt()
+                                }
+                                val left = image.x + offset[0].toFloat() / source.width * image.width
+                                val top = image.y + offset[1].toFloat() / source.height * image.height
+                                val right = left + layer.width.toFloat() / source.width * image.width
+                                val bottom = top + layer.height.toFloat() / source.height * image.height
+                                canvas.drawBitmap(layer, null, RectF(left, top, right, bottom), layerPaint)
+                            } finally {
+                                layer.recycle()
                             }
-                            val left = image.x + offset[0].toFloat() / source.width * image.width
-                            val top = image.y + offset[1].toFloat() / source.height * image.height
-                            val right = left + blurred.width.toFloat() / source.width * image.width
-                            val bottom = top + blurred.height.toFloat() / source.height * image.height
-                            canvas.drawBitmap(blurred, null, RectF(left, top, right, bottom), selectedPaint)
-                            val corePaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply {
-                                alpha = (image.glowIntensity.coerceIn(0f, 1f) * 42f).toInt()
-                                color = image.glowColor.toInt()
-                            }
-                            canvas.drawBitmap(maskBitmap, null,
-                                RectF(image.x, image.y, image.x + image.width, image.y + image.height), corePaint)
-                        } finally {
-                            blurred.recycle()
                         }
+                        val corePaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply {
+                            alpha = (image.glowIntensity.coerceIn(0f, 1f) * 26f).toInt()
+                            color = image.glowColor.toInt()
+                        }
+                        canvas.drawBitmap(maskBitmap, null,
+                            RectF(image.x, image.y, image.x + image.width, image.y + image.height), corePaint)
                     } finally {
                         maskBitmap.recycle()
                     }
