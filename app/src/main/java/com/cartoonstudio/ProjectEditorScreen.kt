@@ -139,15 +139,14 @@ private fun createGlowPreview(path: String, color: Long, radiusFraction: Float, 
         val maskStrokes = parseGlowMask(glowMask)
 
         if (maskStrokes.isNotEmpty()) {
-            // Build the same white alpha mask used by the video exporter.
-            // The user-painted strokes define the glowing region; the source
-            // image alpha is deliberately not mixed into this precision mask.
+            // The painted strokes select source pixels; they are not the glow bitmap.
+            // Intersect the brush selection with the source alpha before blurring.
             maskBitmap = Bitmap.createBitmap(
-                decodedSource.width, decodedSource.height, Bitmap.Config.ALPHA_8
+                decodedSource.width, decodedSource.height, Bitmap.Config.ARGB_8888
             )
             val maskCanvas = AndroidCanvas(maskBitmap)
             val maskPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                this.color = android.graphics.Color.WHITE
+                color = android.graphics.Color.WHITE
                 style = Paint.Style.STROKE
                 strokeCap = Paint.Cap.ROUND
                 strokeJoin = Paint.Join.ROUND
@@ -162,14 +161,18 @@ private fun createGlowPreview(path: String, color: Long, radiusFraction: Float, 
                 maskPaint.strokeWidth = (brushFraction * shortSide).coerceAtLeast(1f)
                 maskCanvas.drawPath(maskPath, maskPaint)
             }
+            val sourceAlphaPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply {
+                xfermode = android.graphics.PorterDuffXfermode(PorterDuff.Mode.DST_IN)
+            }
+            maskCanvas.drawBitmap(decodedSource, 0f, 0f, sourceAlphaPaint)
+            sourceAlphaPaint.xfermode = null
+
             val blurPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                 maskFilter = BlurMaskFilter(blurRadius, BlurMaskFilter.Blur.NORMAL)
             }
             val offset = IntArray(2)
             alphaMask = maskBitmap.extractAlpha(blurPaint, offset)
             val colorPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply {
-                // ALPHA_8 masks must be tinted through Paint.color. A color filter
-                // can discard the mask alpha on some Android GPU/software paths.
                 this.color = color.toInt()
             }
             outputCanvas.drawBitmap(
