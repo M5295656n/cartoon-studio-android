@@ -128,8 +128,8 @@ private fun createGlowPreview(path: String, color: Long, radiusFraction: Float, 
 
         val shortSide = minOf(decodedSource.width, decodedSource.height).toFloat()
         val blurRadius = (shortSide * radiusFraction).coerceIn(1f, 96f)
-        val paddingX = (decodedSource.width * 0.20f).toInt().coerceAtLeast(4)
-        val paddingY = (decodedSource.height * 0.20f).toInt().coerceAtLeast(4)
+        val paddingX = (decodedSource.width * 0.40f).toInt().coerceAtLeast(4)
+        val paddingY = (decodedSource.height * 0.40f).toInt().coerceAtLeast(4)
         output = Bitmap.createBitmap(
             decodedSource.width + paddingX * 2,
             decodedSource.height + paddingY * 2,
@@ -175,21 +175,31 @@ private fun createGlowPreview(path: String, color: Long, radiusFraction: Float, 
             maskCanvas.drawBitmap(decodedSource, 0f, 0f, sourceAlphaPaint)
             sourceAlphaPaint.xfermode = null
 
-            val selectedBlurPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                maskFilter = BlurMaskFilter(blurRadius, BlurMaskFilter.Blur.NORMAL)
-            }
-            val selectedOffset = IntArray(2)
-            alphaMask = maskBitmap.extractAlpha(selectedBlurPaint, selectedOffset)
-            val selectedColorPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply {
-                this.color = color.toInt()
-                alpha = 255
-            }
-            outputCanvas.drawBitmap(
-                alphaMask,
-                (paddingX + selectedOffset[0]).toFloat(),
-                (paddingY + selectedOffset[1]).toFloat(),
-                selectedColorPaint
+            // Three blur scales create a broad, gradual window-light falloff.
+            val haloLayers = listOf(
+                (blurRadius * 2.8f).coerceIn(2f, 96f) to 38,
+                (blurRadius * 1.65f).coerceIn(2f, 96f) to 52,
+                (blurRadius * 0.85f).coerceIn(1f, 96f) to 66
             )
+            haloLayers.forEach { (layerRadius, layerAlpha) ->
+                val layerOffset = IntArray(2)
+                val layer = maskBitmap.extractAlpha(
+                    Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                        maskFilter = BlurMaskFilter(layerRadius, BlurMaskFilter.Blur.NORMAL)
+                    }, layerOffset
+                )
+                try {
+                    val layerPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply {
+                        this.color = color.toInt()
+                        alpha = layerAlpha
+                    }
+                    outputCanvas.drawBitmap(layer,
+                        (paddingX + layerOffset[0]).toFloat(),
+                        (paddingY + layerOffset[1]).toFloat(), layerPaint)
+                } finally {
+                    layer.recycle()
+                }
+            }
         }
         output
     } catch (_: OutOfMemoryError) {
@@ -221,8 +231,8 @@ private fun createGlowMaskOverlay(path: String, color: Long, radiusFraction: Flo
         }) ?: return null
         sourceToRecycle = sourceBitmap
         val shortSide = minOf(sourceBitmap.width, sourceBitmap.height).toFloat()
-        val paddingX = (sourceBitmap.width * 0.20f).toInt().coerceAtLeast(4)
-        val paddingY = (sourceBitmap.height * 0.20f).toInt().coerceAtLeast(4)
+        val paddingX = (sourceBitmap.width * 0.40f).toInt().coerceAtLeast(4)
+        val paddingY = (sourceBitmap.height * 0.40f).toInt().coerceAtLeast(4)
         val radius = (shortSide * radiusFraction).coerceIn(1f, 96f)
         val maskBitmap = Bitmap.createBitmap(sourceBitmap.width, sourceBitmap.height, Bitmap.Config.ARGB_8888)
         maskToRecycle = maskBitmap
@@ -256,27 +266,34 @@ private fun createGlowMaskOverlay(path: String, color: Long, radiusFraction: Flo
         maskCanvas.drawBitmap(sourceBitmap, 0f, 0f, alphaPaint)
         alphaPaint.xfermode = null
 
-        val blurOffset = IntArray(2)
-        val blurredBitmap = maskBitmap.extractAlpha(Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            maskFilter = BlurMaskFilter(radius, BlurMaskFilter.Blur.NORMAL)
-        }, blurOffset)
-        blurredToRecycle = blurredBitmap
         val outputBitmap = Bitmap.createBitmap(
             sourceBitmap.width + paddingX * 2, sourceBitmap.height + paddingY * 2, Bitmap.Config.ARGB_8888
         )
         outputToRecycle = outputBitmap
         val canvas = AndroidCanvas(outputBitmap)
-        val glowPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply {
-            this.color = color.toInt()
-            alpha = 112
+        // The broad halo is behind the source; keep this visible overlay restrained.
+        listOf(
+            (radius * 1.65f).coerceIn(2f, 96f) to 22,
+            (radius * 0.85f).coerceIn(1f, 96f) to 34
+        ).forEach { (layerRadius, layerAlpha) ->
+            val layerOffset = IntArray(2)
+            val layer = maskBitmap.extractAlpha(Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                maskFilter = BlurMaskFilter(layerRadius, BlurMaskFilter.Blur.NORMAL)
+            }, layerOffset)
+            try {
+                val glowPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply {
+                    this.color = color.toInt()
+                    alpha = layerAlpha
+                }
+                canvas.drawBitmap(layer, (paddingX + layerOffset[0]).toFloat(),
+                    (paddingY + layerOffset[1]).toFloat(), glowPaint)
+            } finally {
+                layer.recycle()
+            }
         }
-        canvas.drawBitmap(
-            blurredBitmap, (paddingX + blurOffset[0]).toFloat(),
-            (paddingY + blurOffset[1]).toFloat(), glowPaint
-        )
         val corePaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply {
             this.color = color.toInt()
-            alpha = 42
+            alpha = 26
         }
         canvas.drawBitmap(maskBitmap, paddingX.toFloat(), paddingY.toFloat(), corePaint)
         outputToRecycle = null
