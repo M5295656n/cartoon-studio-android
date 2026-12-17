@@ -327,6 +327,8 @@ class SceneVideoExporter(private val context: Context) {
                 // The selected mask must be composited above the source image;
                 // otherwise opaque window glass completely hides its own light.
                 if (image.glowEnabled && image.glowIntensity > 0f && image.glowMask.isNotBlank()) {
+                    val sourceShortSide = min(source.width, source.height).toFloat()
+                    val blurRadius = (sourceShortSide * image.glowRadius).coerceIn(1f, 96f)
                     val maskBitmap = Bitmap.createBitmap(source.width, source.height, Bitmap.Config.ARGB_8888)
                     try {
                         val maskCanvas = Canvas(maskBitmap)
