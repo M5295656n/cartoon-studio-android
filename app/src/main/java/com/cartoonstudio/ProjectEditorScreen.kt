@@ -218,6 +218,84 @@ private fun createGlowPreview(path: String, color: Long, radiusFraction: Float, 
     }
 }
 /**
+ * Creates the visible, on-top part of a hand-painted glow mask.
+ * The halo alone belongs behind the source image; this overlay makes the
+ * selected window/area visibly illuminated instead of being hidden by opaque pixels.
+ */
+private fun createGlowMaskOverlay(path: String, color: Long, radiusFraction: Float, glowMask: String): Bitmap? {
+    if (glowMask.isBlank()) return null
+    var source: Bitmap? = null
+    var mask: Bitmap? = null
+    var blurred: Bitmap? = null
+    var output: Bitmap? = null
+    return try {
+        source = BitmapFactory.decodeFile(path, BitmapFactory.Options().apply {
+            inPreferredConfig = Bitmap.Config.ARGB_8888
+        }) ?: return null
+        val shortSide = minOf(source.width, source.height).toFloat()
+        val paddingX = (source.width * 0.20f).toInt().coerceAtLeast(4)
+        val paddingY = (source.height * 0.20f).toInt().coerceAtLeast(4)
+        val radius = (shortSide * radiusFraction).coerceIn(1f, 96f)
+        mask = Bitmap.createBitmap(source.width, source.height, Bitmap.Config.ARGB_8888)
+        val maskCanvas = AndroidCanvas(mask)
+        val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            this.color = android.graphics.Color.WHITE
+            style = Paint.Style.STROKE
+            strokeCap = Paint.Cap.ROUND
+            strokeJoin = Paint.Join.ROUND
+        }
+        parseGlowMask(glowMask).forEach { (brush, points) ->
+            val pathShape = android.graphics.Path()
+            points.forEachIndexed { index, point ->
+                val x = point.x * source.width
+                val y = point.y * source.height
+                if (index == 0) pathShape.moveTo(x, y) else pathShape.lineTo(x, y)
+            }
+            paint.strokeWidth = (brush * shortSide).coerceAtLeast(1f)
+            maskCanvas.drawPath(pathShape, paint)
+        }
+        val alphaPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply {
+            xfermode = android.graphics.PorterDuffXfermode(PorterDuff.Mode.DST_IN)
+        }
+        maskCanvas.drawBitmap(source, 0f, 0f, alphaPaint)
+        alphaPaint.xfermode = null
+
+        val blurOffset = IntArray(2)
+        blurred = mask.extractAlpha(Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            maskFilter = BlurMaskFilter(radius, BlurMaskFilter.Blur.NORMAL)
+        }, blurOffset)
+        output = Bitmap.createBitmap(
+            source.width + paddingX * 2, source.height + paddingY * 2, Bitmap.Config.ARGB_8888
+        )
+        val canvas = AndroidCanvas(output)
+        val glowPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply {
+            this.color = color.toInt()
+            alpha = 235
+        }
+        canvas.drawBitmap(
+            blurred, (paddingX + blurOffset[0]).toFloat(),
+            (paddingY + blurOffset[1]).toFloat(), glowPaint
+        )
+        val corePaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply {
+            this.color = color.toInt()
+            alpha = 175
+        }
+        canvas.drawBitmap(mask, paddingX.toFloat(), paddingY.toFloat(), corePaint)
+        output
+    } catch (_: OutOfMemoryError) {
+        output?.takeUnless { it.isRecycled }?.recycle()
+        null
+    } catch (_: Exception) {
+        output?.takeUnless { it.isRecycled }?.recycle()
+        null
+    } finally {
+        blurred?.takeUnless { it.isRecycled }?.recycle()
+        mask?.takeUnless { it.isRecycled }?.recycle()
+        source?.takeUnless { it.isRecycled }?.recycle()
+    }
+}
+
+/**
  * Selects a connected region of similar colors around a tap.
  * The source is reduced to at most 512px on its longest side; the resulting
  * mask is stored as short horizontal strokes in image-normalized coordinates.
@@ -364,6 +442,7 @@ fun ProjectEditorScreen(project: StudioProject, repository: ProjectRepository, o
     var cameraZoom by rememberSaveable { mutableFloatStateOf(1f) }
     var decodedImages by remember { mutableStateOf<Map<String, ImageBitmap>>(emptyMap()) }
     var glowPreviews by remember { mutableStateOf<Map<String, ImageBitmap>>(emptyMap()) }
+    var glowMaskOverlays by remember { mutableStateOf<Map<String, ImageBitmap>>(emptyMap()) }
     var glowMaskMode by rememberSaveable { mutableStateOf(false) }
     var glowMaskDraft by rememberSaveable(stateSaver = listSaver<List<NormalizedPoint>, Float>(save = { points -> points.flatMap { listOf(it.x, it.y) } }, restore = { values -> values.chunked(2).mapNotNull { pair -> if (pair.size == 2) NormalizedPoint(pair[0], pair[1]) else null } })) { mutableStateOf(emptyList()) }
     var glowMaskBrush by rememberSaveable { mutableFloatStateOf(0.06f) }
@@ -523,9 +602,27 @@ fun ProjectEditorScreen(project: StudioProject, repository: ProjectRepository, o
                             )
                             if (preview != null) put(glowCacheKey(image), preview.asImageBitmap())
                         } catch (_: OutOfMemoryError) {
-                            // Optional effect unavailable; keep the source object editable.
                         } catch (_: Exception) {
-                            // Invalid image or unsupported blur; skip only this preview.
+                        }
+                    }
+                }
+            }
+        } catch (_: OutOfMemoryError) {
+            emptyMap()
+        } catch (_: Exception) {
+            emptyMap()
+        }
+        val overlays = try {
+            withContext(Dispatchers.IO) {
+                buildMap {
+                    glowTargets.filter { it.glowMask.isNotBlank() }.forEach { image ->
+                        try {
+                            val overlay = createGlowMaskOverlay(
+                                image.filePath, image.glowColor, image.glowRadius, image.glowMask
+                            )
+                            if (overlay != null) put(glowCacheKey(image), overlay.asImageBitmap())
+                        } catch (_: OutOfMemoryError) {
+                        } catch (_: Exception) {
                         }
                     }
                 }
@@ -536,6 +633,7 @@ fun ProjectEditorScreen(project: StudioProject, repository: ProjectRepository, o
             emptyMap()
         }
         glowPreviews = generated
+        glowMaskOverlays = overlays
     }
 
     LaunchedEffect(currentFrame?.id) { redoStrokes = emptyList() }
@@ -1041,6 +1139,19 @@ fun ProjectEditorScreen(project: StudioProject, repository: ProjectRepository, o
                                     dstSize = IntSize(width.toInt().coerceAtLeast(1), height.toInt().coerceAtLeast(1)),
                                     alpha = image.opacity.coerceIn(0f, 1f)
                                 )
+                                // Draw the selected-area core and halo above opaque source pixels.
+                                val maskOverlay = if (image.glowEnabled) glowMaskOverlays[glowCacheKey(image)] else null
+                                if (maskOverlay != null) {
+                                    val padX = width * 0.20f
+                                    val padY = height * 0.20f
+                                    drawImage(
+                                        image = maskOverlay,
+                                        dstOffset = IntOffset((left - padX).toInt(), (top - padY).toInt()),
+                                        dstSize = IntSize((width + padX * 2f).toInt().coerceAtLeast(1),
+                                            (height + padY * 2f).toInt().coerceAtLeast(1)),
+                                        alpha = image.glowIntensity.coerceIn(0f, 1f)
+                                    )
+                                }
                                 if (image.id == selectedImageId && objectMode && glowMaskMode) {
                                     parseGlowMask(image.glowMask).forEach { (brushFraction, points) ->
                                         val maskPath = Path()
