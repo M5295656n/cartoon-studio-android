@@ -177,9 +177,9 @@ private fun createGlowPreview(path: String, color: Long, radiusFraction: Float, 
 
             // Three blur scales create a broad, gradual window-light falloff.
             val haloLayers = listOf(
-                (blurRadius * 2.8f).coerceIn(2f, 96f) to 38,
-                (blurRadius * 1.65f).coerceIn(2f, 96f) to 52,
-                (blurRadius * 0.85f).coerceIn(1f, 96f) to 66
+                (blurRadius * 2.8f).coerceIn(2f, 96f) to 85,
+                (blurRadius * 1.65f).coerceIn(2f, 96f) to 125,
+                (blurRadius * 0.85f).coerceIn(1f, 96f) to 175
             )
             haloLayers.forEach { (layerRadius, layerAlpha) ->
                 val layerOffset = IntArray(2)
@@ -271,10 +271,10 @@ private fun createGlowMaskOverlay(path: String, color: Long, radiusFraction: Flo
         )
         outputToRecycle = outputBitmap
         val canvas = AndroidCanvas(outputBitmap)
-        // The broad halo is behind the source; keep this visible overlay restrained.
+        // Bright selected glass sits above the source so the window reads as a light source.
         listOf(
-            (radius * 1.65f).coerceIn(2f, 96f) to 22,
-            (radius * 0.85f).coerceIn(1f, 96f) to 34
+            (radius * 1.65f).coerceIn(2f, 96f) to 75,
+            (radius * 0.85f).coerceIn(1f, 96f) to 120
         ).forEach { (layerRadius, layerAlpha) ->
             val layerOffset = IntArray(2)
             val layer = maskBitmap.extractAlpha(Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -293,9 +293,14 @@ private fun createGlowMaskOverlay(path: String, color: Long, radiusFraction: Flo
         }
         val corePaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply {
             this.color = color.toInt()
-            alpha = 26
+            alpha = 150
         }
         canvas.drawBitmap(maskBitmap, paddingX.toFloat(), paddingY.toFloat(), corePaint)
+        val hotCorePaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply {
+            this.color = android.graphics.Color.WHITE
+            alpha = 65
+        }
+        canvas.drawBitmap(maskBitmap, paddingX.toFloat(), paddingY.toFloat(), hotCorePaint)
         outputToRecycle = null
         outputBitmap
     } catch (_: OutOfMemoryError) {
