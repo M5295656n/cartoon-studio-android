@@ -226,28 +226,66 @@ class SceneVideoExporter(private val context: Context) {
                 val cy = image.y + image.height / 2f
                 canvas.save()
                 canvas.rotate(image.rotation, cx, cy)
-                if (image.glowEnabled && image.glowIntensity > 0f) {
-                    val sourceShortSide = min(source.width, source.height).toFloat()
-                    val blurRadius = (sourceShortSide * image.glowRadius).coerceIn(1f, 96f)
-                    val offset = IntArray(2)
-                    val alphaMask = source.extractAlpha(
-                        Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                            maskFilter = BlurMaskFilter(blurRadius, BlurMaskFilter.Blur.NORMAL)
-                        },
-                        offset
-                    )
+                // The glow source is the user-authored vector mask, never the full image alpha.
+                // An empty mask intentionally produces no glow instead of lighting the whole scene.
+                if (image.glowEnabled && image.glowIntensity > 0f && image.glowMask.isNotBlank()) {
+                    val maskBitmap = Bitmap.createBitmap(source.width, source.height, Bitmap.Config.ALPHA_8)
                     try {
-                        val glowPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply {
-                            alpha = (image.opacity.coerceIn(0f, 1f) * image.glowIntensity.coerceIn(0f, 1f) * 255f).toInt()
-                            colorFilter = PorterDuffColorFilter(image.glowColor.toInt(), PorterDuff.Mode.SRC_IN)
+                        val maskCanvas = Canvas(maskBitmap)
+                        val maskPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                            color = android.graphics.Color.WHITE
+                            style = Paint.Style.STROKE
+                            strokeCap = Paint.Cap.ROUND
+                            strokeJoin = Paint.Join.ROUND
                         }
-                        val left = image.x + offset[0].toFloat() / source.width * image.width
-                        val top = image.y + offset[1].toFloat() / source.height * image.height
-                        val right = left + alphaMask.width.toFloat() / source.width * image.width
-                        val bottom = top + alphaMask.height.toFloat() / source.height * image.height
-                        canvas.drawBitmap(alphaMask, null, RectF(left, top, right, bottom), glowPaint)
+                        image.glowMask.split("|").forEach { encodedStroke ->
+                            val parts = encodedStroke.split("@", limit = 2)
+                            if (parts.size == 2) {
+                                val brush = parts[0].toFloatOrNull()?.takeIf { it.isFinite() } ?: 0f
+                                val points = parts[1].split(";").mapNotNull { encodedPoint ->
+                                    val xy = encodedPoint.split(",")
+                                    if (xy.size != 2) null else {
+                                        val x = xy[0].toFloatOrNull()
+                                        val y = xy[1].toFloatOrNull()
+                                        if (x == null || y == null || !x.isFinite() || !y.isFinite()) null
+                                        else android.graphics.PointF(x.coerceIn(0f, 1f) * source.width,
+                                            y.coerceIn(0f, 1f) * source.height)
+                                    }
+                                }
+                                if (brush in 0.01f..0.25f && points.size >= 2) {
+                                    val path = Path().apply {
+                                        moveTo(points.first().x, points.first().y)
+                                        points.drop(1).forEach { lineTo(it.x, it.y) }
+                                    }
+                                    maskPaint.strokeWidth = brush * min(source.width, source.height)
+                                    maskCanvas.drawPath(path, maskPaint)
+                                }
+                            }
+                        }
+                        val sourceShortSide = min(source.width, source.height).toFloat()
+                        val blurRadius = (sourceShortSide * image.glowRadius).coerceIn(1f, 96f)
+                        val offset = IntArray(2)
+                        val alphaMask = maskBitmap.extractAlpha(
+                            Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                                maskFilter = BlurMaskFilter(blurRadius, BlurMaskFilter.Blur.NORMAL)
+                            },
+                            offset
+                        )
+                        try {
+                            val glowPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply {
+                                alpha = (image.opacity.coerceIn(0f, 1f) * image.glowIntensity.coerceIn(0f, 1f) * 255f).toInt()
+                                colorFilter = PorterDuffColorFilter(image.glowColor.toInt(), PorterDuff.Mode.SRC_IN)
+                            }
+                            val left = image.x + offset[0].toFloat() / source.width * image.width
+                            val top = image.y + offset[1].toFloat() / source.height * image.height
+                            val right = left + alphaMask.width.toFloat() / source.width * image.width
+                            val bottom = top + alphaMask.height.toFloat() / source.height * image.height
+                            canvas.drawBitmap(alphaMask, null, RectF(left, top, right, bottom), glowPaint)
+                        } finally {
+                            alphaMask.recycle()
+                        }
                     } finally {
-                        alphaMask.recycle()
+                        maskBitmap.recycle()
                     }
                 }
                 val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply {
