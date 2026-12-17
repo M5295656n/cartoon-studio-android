@@ -1276,7 +1276,7 @@ fun ProjectEditorScreen(project: StudioProject, repository: ProjectRepository, o
                             }, enabled = selectedImage.glowMask.isNotBlank()) { Text("Очистить") }
                         }
                         if (glowMaskMode) {
-                            Text(if (glowAutoSelectMode) "Нажми на участок изображения — приложение выделит связанную область похожего цвета. Для сложных границ переключись на ручную кисть." else "По умолчанию светится всё изображение с прозрачным фоном. Для картинки с фоном можно вручную выделить только окно. Одним пальцем рисуй, двумя — увеличивай и перемещай.",
+                            Text(if (glowAutoSelectMode) "Нажми на участок изображения — приложение выделит связанную область похожего цвета. Для сложных границ переключись на ручную кисть." else "По умолчанию светится всё изображение. Кистью можно добавить более яркое свечение на выбранный участок. Одним пальцем рисуй, двумя — увеличивай и перемещай.",
                                 color = Color(0xFFFFB4D2), fontSize = 10.sp)
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 TextButton(onClick = { glowAutoSelectMode = !glowAutoSelectMode; glowMaskDraft = emptyList() }) {
